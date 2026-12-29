@@ -1,7 +1,7 @@
 <p align="center"><img src="site/img/logo.svg" alt="" width="88" height="88"></p>
 <h1 align="center">ZapZap Lite</h1>
 <p align="center"><strong>O zap com a sua cara.</strong><br>Um app leve e não oficial pra usar o WhatsApp no PC, com jeitinho brasileiro.</p>
-<p align="center"><a href="https://odavyyy.github.io/zapzap-lite/"><strong>Ver a página e testar o visual</strong></a></p>
+<p align="center"><a href="https://odavyyy.github.io/zapzap-lite/"><strong>Abrir o site</strong></a></p>
 
 ![Conversa no ZapZap Lite, no modo escuro, com calçadão no fundo](site/img/conversa.webp)
 
@@ -24,8 +24,10 @@
 
 ## Baixar
 
-O download para Windows ainda não foi liberado. Quem programa já pode montar o app a partir do código.
-A versão web que conecta no WhatsApp ainda não existe: a página mostra só uma prévia do visual.
+- **Windows:** [baixe o ZIP](https://github.com/odavyyy/zapzap-lite/releases/download/lite-v0.1.0/ZapZap-Lite-Windows.zip), extraia e abra o `ZapZap Lite.exe`. É uma versão de teste e
+  ainda não tem assinatura digital, então o Windows pode avisar que não conhece o app.
+- **Navegador:** [abra o ZapZap Lite Web](https://odavyyy.github.io/zapzap-lite/web/) e leia o QR. É a versão leve:
+  as mensagens ficam só na memória da aba, e fechar a aba encerra a sessão. Clique em Desconectar antes.
 
 ## Montar no Windows
 
@@ -36,6 +38,9 @@ Precisa de Rust, do Visual Studio Build Tools com C++, CMake e Git Bash. Dentro 
 cargo run --features demo -- --demo     # conversas de mentira, sem conta
 cargo build --release --locked          # app final em target/release
 ```
+
+A versão web fica em `web/` (Rust) e `site/web/` (tela). Para montar, use `sh montar.sh` dentro de `web/`, com
+o `wasm-bindgen` 0.2.129 apontado em `WASM_BINDGEN`.
 
 Só o Windows foi testado. As pastas `docs/` e `packaging/` ainda são as do ZapFast.
 

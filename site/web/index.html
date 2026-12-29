@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://web.whatsapp.com https://*.whatsapp.net; img-src 'self' blob: https://*.whatsapp.net; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>ZapZap Lite Web</title>
+<meta name="description" content="A versão leve do ZapZap Lite, direto no navegador. App não oficial, em fase de testes.">
+<link rel="icon" href="../img/logo.svg"><link rel="stylesheet" href="app.css">
+</head><body>
+
+<main id="entrada">
+  <header><a href="../"><img src="../img/logo.svg" alt=""><span>ZapZap Lite Web</span></a></header>
+  <div class="cartao">
+    <div class="passos">
+      <h1>Entre com o seu celular</h1>
+      <ol>
+        <li>Abra o WhatsApp no celular</li>
+        <li>Toque em <strong>Aparelhos conectados</strong> e depois em <strong>Conectar um aparelho</strong></li>
+        <li>Aponte a câmera para o QR</li>
+      </ol>
+      <p class="risco">Este app não é oficial e a sua conta pode ser suspensa. Comece com um número secundário. <a href="../#riscos">Ler os riscos</a></p>
+    </div>
+    <div class="qr" id="caixa-qr">
+      <div id="qr" hidden></div>
+      <div id="espera"><img src="../img/zito.svg" alt=""><button class="bt p" id="gerar" type="button">Entendi, mostrar o QR</button></div>
+      <p id="estado" role="status"></p>
+    </div>
+  </div>
+  <p class="rodape"><button id="olhar" type="button">Só quero dar uma olhada, sem conta</button></p>
+</main>
+
+<div id="app" hidden>
+  <aside id="lado">
+    <div class="topo"><img src="../img/logo.svg" alt=""><h1>Conversas</h1>
+      <button class="ic" id="abre-visual" type="button" aria-label="Mudar o visual" title="Mudar o visual" aria-expanded="false"></button>
+      <button class="ic" id="sair" type="button" aria-label="Desconectar" title="Desconectar"></button></div>
+    <div id="visual" hidden></div>
+    <input id="busca" type="search" placeholder="Buscar" aria-label="Buscar conversa" autocomplete="off">
+    <div class="filtros" id="filtros" role="group" aria-label="Filtrar conversas"></div>
+    <p id="faixa" role="status" hidden></p>
+    <ul id="lista"></ul>
+    <a class="convite" href="../#baixar"><img src="../img/zito.svg" alt=""><span><strong>Quer todas as funções?</strong>Instale o app no Windows</span></a>
+  </aside>
+  <section id="papo">
+    <div id="vazio"><img src="../img/zito.svg" alt=""><h2>Escolha uma conversa</h2><p>Fechar ou recarregar esta aba encerra a sessão aqui. Use Desconectar antes de sair, para o aparelho sumir do celular.</p></div>
+    <div id="aberta" hidden>
+      <div class="cab"><button class="ic" id="voltar" type="button" aria-label="Voltar para as conversas"></button><span id="cab-foto"></span><div><strong id="cab-nome"></strong><small id="cab-info"></small></div></div>
+      <div id="mensagens" tabindex="0" role="log" aria-label="Mensagens"></div>
+      <form id="escrever"><textarea id="campo" rows="1" placeholder="Digite uma mensagem" aria-label="Mensagem"></textarea><button class="ic manda" type="submit" aria-label="Enviar" title="Enviar"></button></form>
+    </div>
+  </section>
+</div>
+<dialog id="ver"><button class="ic" id="fecha-ver" type="button" aria-label="Fechar"></button><img id="ver-img" alt="Foto da conversa"></dialog>
+<script type="module" src="app.js"></script>
+</body></html>

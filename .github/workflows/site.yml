@@ -4,7 +4,7 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/site.yml]
+    paths: [site/**, web/**, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:
@@ -23,6 +23,19 @@ jobs:
       url: ${{ steps.pages.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      # The browser version is built here: its compiled files are not in git.
+      - name: Build ZapZap Lite Web
+        working-directory: web
+        env:
+          WASM_BINDGEN: /tmp/wasm-bindgen/wasm-bindgen
+          SHA256: 82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e
+        run: |
+          mkdir /tmp/wasm-bindgen
+          curl -sSfL -o /tmp/wb.tar.gz https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz
+          echo "$SHA256  /tmp/wb.tar.gz" | sha256sum --check
+          tar xzf /tmp/wb.tar.gz -C /tmp/wasm-bindgen --strip-components=1
+          sh montar.sh
+          rm ../site/web/.gitignore
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
