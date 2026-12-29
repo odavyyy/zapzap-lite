@@ -226,26 +226,31 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 ui,
                 egui::Rect::from_min_size(top.min, vec2(top.width(), theme::TOP_BAR_HEIGHT)),
             );
-            match app.page {
-                Page::Settings => settings::show(app, ui),
-                Page::Chats => conversation::show(app, ui),
-                // The open chat stays beside the call history.
-                Page::Calls if app.current_chat().is_some() => conversation::show(app, ui),
-                Page::Calls => {
-                    banner(app, ui);
-                    calls::show(app, ui);
+            let shown = page_key(app);
+            crate::lite_motion::page(ui, egui::Id::unique("page-in"), shown, |ui| {
+                match app.page {
+                    Page::Settings => settings::show(app, ui),
+                    Page::Chats => conversation::show(app, ui),
+                    // The open chat stays beside the call history.
+                    Page::Calls if app.current_chat().is_some() => conversation::show(app, ui),
+                    Page::Calls => {
+                        banner(app, ui);
+                        calls::show(app, ui);
+                    }
+                    Page::Updates => {
+                        banner(app, ui);
+                        updates::show(app, ui);
+                    }
+                    Page::Communities if app.current_chat().is_some() => {
+                        conversation::show(app, ui)
+                    }
+                    Page::Communities => {
+                        banner(app, ui);
+                        communities::show(app, ui);
+                    }
+                    Page::Wallpaper => settings::wallpaper_show(app, ui),
                 }
-                Page::Updates => {
-                    banner(app, ui);
-                    updates::show(app, ui);
-                }
-                Page::Communities if app.current_chat().is_some() => conversation::show(app, ui),
-                Page::Communities => {
-                    banner(app, ui);
-                    communities::show(app, ui);
-                }
-                Page::Wallpaper => settings::wallpaper_show(app, ui),
-            }
+            });
         });
     if let Some(region) = search_overlay {
         pane::show_overlay(app, ui.ctx(), region);
@@ -253,6 +258,20 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if let Some(region) = info_overlay {
         info::show_overlay(app, ui.ctx(), region);
     }
+}
+
+/// What the page beside the list shows, for its movement. A conversation
+/// moves its own messages, so chats do not count here.
+fn page_key(app: &App) -> u64 {
+    let conversation = matches!(app.page, Page::Chats | Page::Calls | Page::Communities)
+        && app.current_chat().is_some();
+    if conversation {
+        return 0;
+    }
+    let page = std::mem::discriminant(&app.page);
+    let part = (app.page == Page::Settings && app.settings_search.is_empty())
+        .then(|| format!("{:?}", app.settings_place));
+    crate::lite_motion::key((1, page, part))
 }
 
 /// What a narrow window shows: the chat list, or what was opened from it.

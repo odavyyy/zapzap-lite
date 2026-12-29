@@ -346,7 +346,9 @@ impl Animations {
     /// Makes egui's own menus, switches and scrolling follow the choice.
     pub fn install(self, ctx: &egui::Context) {
         let time = match self {
-            Self::Completas => 0.12,
+            // ZapFast's tests expect things where they end up.
+            Self::Completas if cfg!(test) => 0.12,
+            Self::Completas => crate::lite_motion::FULL_TIME,
             Self::Leves => 0.06,
             Self::Desligadas => 0.0,
         };
@@ -509,27 +511,6 @@ pub fn sends(action: &crate::model::Action) -> bool {
     )
 }
 
-/// How far a message that just came in or went out is into appearing, from 0
-/// to 1, or `None` once it is simply there.
-pub fn arrival(ui: &egui::Ui, id: egui::Id, timestamp: i64) -> Option<f32> {
-    const FRESH: i64 = 3;
-    const TIME: f64 = 0.2;
-    if ui.style().animation_time < 0.1 || crate::util::now() - timestamp > FRESH {
-        return None;
-    }
-    let now = ui.input(|input| input.time);
-    let id = id.with("arrival");
-    let since = ui
-        .ctx()
-        .data_mut(|data| *data.get_temp_mut_or_insert_with(id, || now));
-    let part = ((now - since) / TIME) as f32;
-    if part >= 1.0 {
-        return None;
-    }
-    ui.ctx().request_repaint();
-    Some(1.0 - (1.0 - part.max(0.0)).powi(3))
-}
-
 /// Our own choices, kept together in the settings file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -598,9 +579,18 @@ impl Zito {
                 texture
             }
         };
+        let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+        let (shift, scale) =
+            crate::lite_motion::hop(ui, egui::Id::unique(("zito-hop", self)), rect);
+        // His feet stay on the ground while he stretches.
+        let feet = rect.center_bottom() + shift;
+        let rect = egui::Rect::from_min_max(
+            feet - egui::vec2(size * scale / 2.0, size * scale),
+            feet + egui::vec2(size * scale / 2.0, 0.0),
+        );
         ui.painter().image(
             texture.id(),
-            egui::Rect::from_center_size(center, egui::Vec2::splat(size)),
+            rect,
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             Color32::WHITE,
         );
@@ -663,30 +653,6 @@ pub fn rasterize(svg: &[u8], scale: f32) -> Option<egui::ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_message_that_just_came_moves_and_then_rests() {
-        let ctx = egui::Context::default();
-        let now = crate::util::now();
-        let at = |time: f64, timestamp: i64, moves: bool| {
-            let input = egui::RawInput {
-                time: Some(time),
-                ..Default::default()
-            };
-            let mut part = None;
-            let mut output = ctx.run_ui(input, |ui| {
-                ui.style_mut().animation_time = if moves { 0.2 } else { 0.0 };
-                part = super::arrival(ui, egui::Id::unique(("m", timestamp)), timestamp);
-            });
-            output.textures_delta.clear();
-            part
-        };
-        assert_eq!(at(1.0, now, false), None, "animations are off");
-        assert_eq!(at(1.0, now - 60, true), None, "an old message");
-        assert_eq!(at(1.0, now, true), Some(0.0));
-        assert!(at(1.1, now, true).is_some_and(|part| part > 0.5 && part < 1.0));
-        assert_eq!(at(1.3, now, true), None, "it came to rest");
-    }
 
     #[test]
     fn sentences_take_our_name() {

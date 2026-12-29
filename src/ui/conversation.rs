@@ -101,7 +101,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         let list = ui.available_rect_before_wrap().with_min_y(bar.top());
         ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
-            messages(app, ui, &chat, bar.height());
+            moving_messages(app, ui, &chat, bar.height());
         });
         // A vibrant window is flat, as Messages is: no shadows over the chat.
         return;
@@ -115,7 +115,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if review.is_some() {
         super::attachment_preview::show(app, ui);
     } else {
-        messages(app, ui, &chat, 0.0);
+        moving_messages(app, ui, &chat, 0.0);
     }
     // Over the messages, which scroll under the header.
     widgets::paint_shadow_below(
@@ -3366,6 +3366,48 @@ struct TextSelectionRows {
     extent: String,
 }
 
+/// The messages, which fade in when another chat opens and glide up to make
+/// room for one that just came.
+fn moving_messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
+    use crate::lite_motion;
+    let ctx = ui.ctx().clone();
+    let newest = app
+        .conversations
+        .get(&chat.id)
+        .and_then(|conversation| conversation.messages.last())
+        .map(|message| (bubble_id(&chat.id, &message.id), message.timestamp));
+    let open = lite_motion::key((app.account().id.as_str(), &chat.id));
+    let id = egui::Id::unique("chat-in");
+    let opened = lite_motion::changed(&ctx, id, open, 0.24).map(lite_motion::ease);
+    let coming =
+        newest.and_then(|(id, at)| lite_motion::arrival(&ctx, id, at).map(|part| (id, part)));
+    let view = ui.available_rect_before_wrap();
+    if opened.is_none() && coming.is_none() {
+        messages(app, ui, chat, under);
+        return;
+    }
+    lite_motion::moved(
+        ui,
+        opened.unwrap_or(1.0),
+        |ui| messages(app, ui, chat, under),
+        |()| {
+            let rise = match (opened, coming) {
+                (Some(part), _) => 20.0 * (1.0 - part),
+                // Only while the new one is in view: a reader further up
+                // keeps their place.
+                (None, Some((id, part))) => ctx
+                    .data(|data| data.get_temp::<Rect>(id.with("rect")))
+                    .filter(|rect| view.intersects(*rect))
+                    .map_or(0.0, |rect| {
+                        rect.height().min(160.0) * (1.0 - lite_motion::ease(part))
+                    }),
+                (None, None) => 0.0,
+            };
+            egui::emath::TSTransform::from_translation(vec2(0.0, rise))
+        },
+    );
+}
+
 /// The conversation's messages. `under` is how much of the list's top lies
 /// beneath the header, which a vibrant window lays over it.
 fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
@@ -4183,22 +4225,34 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                             &mut actions,
                                         )
                                     };
-                                    // One that just came rises into place.
-                                    match crate::lite::arrival(
-                                        ui,
-                                        bubble_id(&chat.id, &message.id),
+                                    // One that just came pops up from its corner.
+                                    let id = bubble_id(&chat.id, &message.id);
+                                    match crate::lite_motion::arrival(
+                                        ui.ctx(),
+                                        id,
                                         message.timestamp,
                                     ) {
                                         Some(part) => {
-                                            let below = vec2(0.0, 14.0 * (1.0 - part));
-                                            ui.with_visual_transform(
-                                                egui::emath::TSTransform::from_translation(below),
-                                                |ui| {
-                                                    ui.multiply_opacity(part);
-                                                    draw(ui)
+                                            let end = message.from_me != view.locale.rtl();
+                                            crate::lite_motion::moved(
+                                                ui,
+                                                part * 2.5,
+                                                draw,
+                                                |drawn| {
+                                                    let rect = drawn
+                                                        .as_ref()
+                                                        .map_or(Rect::ZERO, |drawn| drawn.rect);
+                                                    crate::lite_motion::scaled(
+                                                        if end {
+                                                            rect.right_bottom()
+                                                        } else {
+                                                            rect.left_bottom()
+                                                        },
+                                                        0.6 + 0.4
+                                                            * crate::lite_motion::spring(part),
+                                                    )
                                                 },
                                             )
-                                            .inner
                                         }
                                         None => draw(ui),
                                     }
@@ -5849,6 +5903,10 @@ fn bubble(
             } else {
                 Vec::new()
             };
+            // Noted before any is drawn, so a first reaction jumps in too.
+            for member in members {
+                reaction_jump(ui.ctx(), member);
+            }
             let mut below = Vec::new();
             for member in members.iter().filter(|member| !member.reactions.is_empty()) {
                 match tiles.iter().find(|(_, tile)| *tile == member.id) {
@@ -8142,7 +8200,63 @@ pub fn reactions_rect_id(chat: &str, message: &str) -> egui::Id {
     bubble_id(chat, message).with("reactions-rect")
 }
 
+/// How far a change of a message's reactions is into its jump.
+fn reaction_jump(ctx: &egui::Context, message: &Message) -> Option<f32> {
+    let id = bubble_id(&message.chat, &message.id).with("reaction-jump");
+    let mut key = message.reactions.len() as u64;
+    for reaction in &message.reactions {
+        key = key.wrapping_add(crate::lite_motion::key((&reaction.sender, &reaction.emoji)));
+    }
+    crate::lite_motion::changed(ctx, id, key, 0.6)
+}
+
+/// The reactions under a message; a new one jumps, and its emoji floats up.
 fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mut Vec<Action>) {
+    let Some(part) = reaction_jump(ui.ctx(), message) else {
+        reactions_row(ui, view, message, actions);
+        return;
+    };
+    let rect_of = |ui: &egui::Ui| {
+        ui.ctx()
+            .data(|data| data.get_temp::<Rect>(reactions_rect_id(&message.chat, &message.id)))
+            .unwrap_or(Rect::ZERO)
+    };
+    let ctx = ui.ctx().clone();
+    crate::lite_motion::moved(
+        ui,
+        1.0,
+        |ui| {
+            reactions_row(ui, view, message, actions);
+            rect_of(ui)
+        },
+        |rect| {
+            let scale = 0.3 + 0.7 * crate::lite_motion::spring((part * 1.6).min(1.0));
+            crate::lite_motion::scaled(rect.center(), scale)
+        },
+    );
+    if let Some(newest) = message.reactions.last() {
+        let rect = rect_of(ui);
+        let palette = view.palette;
+        let up = crate::lite_motion::ease(part);
+        let line = widgets::line(
+            ui,
+            &newest.emoji,
+            theme::regular(30.0),
+            palette.text,
+            80.0,
+            1,
+        );
+        // Above the messages, so the next one does not cover it.
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("reaction-up"));
+        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(rect).layer_id(layer));
+        over.set_clip_rect(ctx.content_rect());
+        over.multiply_opacity((2.0 * (1.0 - part)).min(1.0));
+        let at = rect.center() - line.size() / 2.0 - vec2(0.0, 18.0 + 44.0 * up);
+        line.paint(&over, at, palette.text);
+    }
+}
+
+fn reactions_row(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mut Vec<Action>) {
     let palette = view.palette;
     let groups = reaction_groups(message);
     let mine = message.reactions.iter().any(|reaction| reaction.from_me);

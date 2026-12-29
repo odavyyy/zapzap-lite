@@ -574,8 +574,8 @@ fn sections(app: &App) -> Vec<Section> {
     visual.row(
         say("Animações", "Animations"),
         say(
-            "Rolagem, menus e botões. Desligadas, tudo muda na hora.",
-            "Scrolling, menus and buttons. Off, everything changes at once.",
+            "Mensagens, reações, páginas e rolagem. Desligadas, tudo muda na hora.",
+            "Messages, reactions, pages and scrolling. Off, everything changes at once.",
         ),
         super::lite::animations,
     );

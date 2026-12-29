@@ -27,6 +27,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             22
         }))
         .shadow(palette.modal_shadow());
+    let rising = crate::lite_motion::appeared(ctx, egui::Id::unique("dialog-in"), 0.28);
     let response = egui::Modal::new(modal_id())
         .frame(frame)
         .backdrop_color(palette.shadow)
@@ -181,6 +182,20 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 } => confirm_join_call_link(app, ui, token, video, proxy),
             });
         });
+    if let Some(part) = rising {
+        let rect = response.response.rect;
+        let part = crate::lite_motion::spring(part);
+        let place = crate::lite_motion::scaled(rect.center(), 0.92 + 0.08 * part);
+        ctx.graphics_mut(|graphics| {
+            let list = graphics.entry(response.response.layer_id);
+            // The first shape is the shade behind the dialog, which stays.
+            for index in 1..list.next_idx().0 {
+                list.mutate_shape(egui::layers::ShapeIdx(index), |clipped| {
+                    clipped.transform(place);
+                });
+            }
+        });
+    }
     #[cfg(any(test, feature = "demo"))]
     if matches!(app.dialog, Some(Dialog::Forward { .. })) {
         ctx.data_mut(|data| {
