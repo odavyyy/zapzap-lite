@@ -48,6 +48,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(1.0))
                 }
                 Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
+                Dialog::ChatAlerts(_) => 400.0,
                 Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup | Dialog::ConfirmStartOver => {
                     380.0
                 }
@@ -114,6 +115,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
                 Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, &id),
                 Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
+                Dialog::ChatAlerts(id) => {
+                    title(
+                        ui,
+                        app,
+                        crate::lite::say(
+                            app.locale,
+                            "Avisos desta conversa",
+                            "Notifications for this chat",
+                        ),
+                    );
+                    super::lite::chat_alerts(app, ui, &id);
+                }
                 Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
                 Dialog::ConfirmRemoveContact(id) => confirm_remove_contact(app, ui, &id),
                 Dialog::ExportChat {
@@ -1425,7 +1438,7 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         let (logo, _) = ui.allocate_exact_size(egui::Vec2::splat(44.0), egui::Sense::hover());
         theme::mark(ui, logo.center(), 44.0);
         super::mirror::vertical(ui, |ui| {
-            theme::text(ui, "ZapFast", theme::bold(17.0), palette.text);
+            theme::text(ui, crate::lite::NAME, theme::bold(17.0), palette.text);
             let version_label = crate::i18n::gettext(app.locale, "Version {version}")
                 .replace("{version}", env!("CARGO_PKG_VERSION"));
             theme::text(ui, version_label, theme::regular(13.0), palette.secondary);

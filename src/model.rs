@@ -3497,6 +3497,18 @@ pub fn unturned_point([x, y]: Point, turns: u8, width: u32, height: u32) -> Poin
     }
 }
 
+/// Where the sticker maker's picture comes from.
+#[derive(Clone, Debug)]
+pub enum StickerSource {
+    File(PathBuf),
+    /// A pasted picture, which has no file yet.
+    Pixels {
+        width: u32,
+        height: u32,
+        rgba: std::sync::Arc<Vec<u8>>,
+    },
+}
+
 /// A picture on its way to becoming a sticker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StickerDraft {
@@ -3640,6 +3652,8 @@ pub enum Dialog {
     ConfirmRemoveContact(ChatId),
     /// Confirms deleting a chat, which cannot be undone.
     ConfirmDeleteChat(ChatId),
+    /// How one chat notifies on this computer.
+    ChatAlerts(ChatId),
     /// Confirms clearing a chat's messages, which cannot be undone.
     ConfirmClearChat(ChatId),
     ExportChat {
@@ -4402,6 +4416,19 @@ pub enum Action {
     ShareStickerPack(PathBuf),
     /// Chooses a picture for the sticker maker.
     PickStickerPicture,
+    /// Opens the sticker maker on a picture from a message.
+    StickerFromFile(PathBuf),
+    /// Opens the sticker maker on an attachment not sent yet.
+    StickerFromAttachment(u64),
+    /// Puts the held message back in the composer.
+    UndoSend,
+    /// Sends the held message without waiting.
+    SendHeld,
+    /// How one chat notifies on this computer.
+    SetChatAlert {
+        chat: ChatId,
+        alert: crate::lite::ChatAlert,
+    },
     /// Makes the drafted sticker, then sends it to the open chat or adds it
     /// to favorites.
     MakeSticker {
@@ -4603,6 +4630,8 @@ pub enum Action {
     FocusSearch,
     /// Focuses the search field on the Settings page.
     FocusSettingsSearch,
+    /// Opens one page of the settings, or their list.
+    ShowSettings(crate::lite::SettingsPlace),
     /// Filters the Settings page to the rows matching this text.
     SearchSettings(String),
     FocusComposer,
@@ -4653,6 +4682,15 @@ pub enum Action {
     SetCustomTheme(String),
     SetWallpaperColor(crate::settings::WallpaperColor),
     SetWallpaperDoodles(bool),
+    /// ZapZap Lite's own choices, replaced as a whole.
+    SetLite(crate::lite::LiteSettings),
+    /// A double-click on a message, which reacts or replies as chosen.
+    DoubleClickMessage {
+        chat: ChatId,
+        message: String,
+    },
+    /// Moves someone's status updates into the Muted folder, or out of it.
+    SetStatusMuted(ChatId, bool),
     /// Asks for an image to use as the chat wallpaper.
     PickWallpaperImage,
     /// Goes back to the wallpaper colour and deletes the copied image.

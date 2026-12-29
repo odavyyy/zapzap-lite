@@ -596,7 +596,7 @@ impl App {
             // Behind the app lock the desktop learns that a call came, and
             // nothing about who is calling.
             (
-                "ZapFast".to_owned(),
+                crate::lite::NAME.to_owned(),
                 crate::i18n::gettext(self.locale, "Incoming call").into_owned(),
                 None,
             )
@@ -619,6 +619,7 @@ impl App {
         }
         let waker = self.waker.clone();
         self.call_notified = Some(call.generation);
+        self.notifications.zito = self.settings.lite.zito;
         self.notifications.show(
             self.locale,
             title,
@@ -665,7 +666,7 @@ impl App {
         }
         let (title, body, picture) = if self.app_lock.is_locked() {
             (
-                "ZapFast".to_owned(),
+                crate::lite::NAME.to_owned(),
                 crate::i18n::gettext(self.locale, "Incoming call").into_owned(),
                 None,
             )
@@ -680,6 +681,7 @@ impl App {
         let group = crate::model::ChatKind::from_id(&update.chat) == crate::model::ChatKind::Group;
         let sound = notification_sound(&self.settings, chat_sound, group, false);
         let waker = self.waker.clone();
+        self.notifications.zito = self.settings.lite.zito;
         self.notifications.show(
             self.locale,
             title,

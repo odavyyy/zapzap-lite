@@ -68,6 +68,9 @@ pub struct Palette {
     /// WhatsApp's: only the built-in Messages palettes choose another.
     #[serde(skip)]
     pub bubbles: BubbleStyle,
+    /// How round bubbles are, from ZapZap Lite's own setting.
+    #[serde(skip)]
+    pub corners: crate::lite::Corners,
 }
 
 /// The shape of message bubbles.
@@ -84,34 +87,7 @@ pub enum BubbleStyle {
 
 impl Palette {
     pub fn dark() -> Self {
-        Self {
-            dark: true,
-            window: Color32::from_rgb(0x0b, 0x14, 0x1a),
-            panel: Color32::from_rgb(0x11, 0x1b, 0x21),
-            surface: Color32::from_rgb(0x20, 0x2c, 0x33),
-            surface_hover: Color32::from_rgb(0x2a, 0x39, 0x42),
-            surface_active: Color32::from_rgb(0x35, 0x44, 0x4d),
-            outline: Color32::from_rgb(0x22, 0x2d, 0x34),
-            text: Color32::from_rgb(0xe9, 0xed, 0xef),
-            // Secondary and dim text reach WCAG AA (4.5:1) on the window,
-            // panel, surface, and menu colours.
-            secondary: Color32::from_rgb(0x97, 0xa5, 0xae),
-            dim: Color32::from_rgb(0x8a, 0x98, 0x9f),
-            accent: Color32::from_rgb(0x00, 0xa8, 0x84),
-            accent_hover: Color32::from_rgb(0x06, 0xcf, 0x9c),
-            on_accent: Color32::from_rgb(0x0b, 0x14, 0x1a),
-            danger: Color32::from_rgb(0xf1, 0x5c, 0x6d),
-            warning: Color32::from_rgb(0xff, 0xd2, 0x79),
-            overlay: Color32::from_rgb(0x23, 0x31, 0x38),
-            shadow: Color32::from_black_alpha(140),
-            chat: Color32::from_rgb(0x0b, 0x14, 0x1a),
-            bubble_in: Color32::from_rgb(0x20, 0x2c, 0x33),
-            bubble_out: Color32::from_rgb(0x00, 0x5c, 0x4b),
-            link: Color32::from_rgb(0x53, 0xbd, 0xeb),
-            read: Color32::from_rgb(0x53, 0xbd, 0xeb),
-            focus: None,
-            bubbles: BubbleStyle::WhatsApp,
-        }
+        crate::lite::palette(true, crate::lite::Accent::default())
     }
 
     /// A dark theme in the neutral greys of macOS, with bubbles shaped and
@@ -146,6 +122,7 @@ impl Palette {
             read: Color32::from_rgb(0x64, 0xd2, 0xff),
             focus: None,
             bubbles: BubbleStyle::Messages,
+            corners: Default::default(),
         }
     }
 
@@ -179,41 +156,12 @@ impl Palette {
             read: Color32::from_rgb(0x00, 0x66, 0xcc),
             focus: None,
             bubbles: BubbleStyle::Messages,
+            corners: Default::default(),
         }
     }
 
     pub fn light() -> Self {
-        Self {
-            dark: false,
-            window: Color32::from_rgb(0xf0, 0xf2, 0xf5),
-            panel: Color32::from_rgb(0xff, 0xff, 0xff),
-            surface: Color32::from_rgb(0xf0, 0xf2, 0xf5),
-            surface_hover: Color32::from_rgb(0xe6, 0xe9, 0xec),
-            surface_active: Color32::from_rgb(0xd9, 0xdd, 0xe1),
-            outline: Color32::from_rgb(0xe9, 0xed, 0xef),
-            text: Color32::from_rgb(0x11, 0x1b, 0x21),
-            // Secondary and dim text reach WCAG AA (4.5:1) on the window,
-            // panel, surface, chat, and menu colours. The accent is the green
-            // WhatsApp uses in its light theme, readable as text on white and
-            // under white button labels.
-            secondary: Color32::from_rgb(0x51, 0x5f, 0x67),
-            dim: Color32::from_rgb(0x63, 0x6b, 0x72),
-            accent: Color32::from_rgb(0x00, 0x80, 0x69),
-            accent_hover: Color32::from_rgb(0x00, 0x6e, 0x5a),
-            on_accent: Color32::WHITE,
-            danger: Color32::from_rgb(0xea, 0x00, 0x38),
-            warning: Color32::from_rgb(0xa0, 0x6b, 0x00),
-            overlay: Color32::from_rgb(0xff, 0xff, 0xff),
-            shadow: Color32::from_black_alpha(LIGHT_SHADOW_ALPHA),
-            chat: Color32::from_rgb(0xef, 0xea, 0xe2),
-            bubble_in: Color32::from_rgb(0xff, 0xff, 0xff),
-            bubble_out: Color32::from_rgb(0xd9, 0xfd, 0xd3),
-            link: Color32::from_rgb(0x02, 0x7e, 0xb5),
-            // The lighter blue vanished on the green outgoing bubble.
-            read: Color32::from_rgb(0x02, 0x7e, 0xb5),
-            focus: None,
-            bubbles: BubbleStyle::WhatsApp,
-        }
+        crate::lite::palette(false, crate::lite::Accent::default())
     }
 
     /// The two ends of the gradient your own bubbles run through in the

@@ -112,6 +112,13 @@ pub fn acquire(dir: &Path, waker: &crate::backend::Waker, verb: &str) -> Outcome
             return fall_back(verb, || matches!(send(dir, "show"), Sent::Taken));
         }
     };
+    if !crate::lite::ZAPFAST_PAST {
+        return Outcome::Only(Guard {
+            commands,
+            legacy: None,
+            _claim: claim,
+        });
+    }
     // A copy from before the lock only knows `show` and `ping`. Anything else
     // asked of one surfaces its window rather than running a second ZapFast
     // beside it.
@@ -197,7 +204,7 @@ pub enum Sent {
 /// none: for a command-line action that only makes sense while ZapFast runs.
 pub fn send(dir: &Path, verb: &str) -> Sent {
     sent(slot(dir).send(verb).map(drop), || {
-        legacy_instance_answers_ping(user_of(dir).as_deref())
+        crate::lite::ZAPFAST_PAST && legacy_instance_answers_ping(user_of(dir).as_deref())
     })
 }
 

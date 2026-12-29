@@ -1,156 +1,54 @@
-<p align="center">
-  <img src="docs/assets/images/logo.svg" alt="ZapFast logo" width="88" height="88">
-</p>
+<p align="center"><img src="site/img/logo.svg" alt="" width="88" height="88"></p>
+<h1 align="center">ZapZap Lite</h1>
+<p align="center"><strong>O zap com a sua cara.</strong><br>Um app leve e não oficial pra usar o WhatsApp no PC, com jeitinho brasileiro.</p>
+<p align="center"><a href="https://odavyyy.github.io/zapzap-lite/"><strong>Ver a página e testar o visual</strong></a></p>
 
-<h1 align="center">ZapFast</h1>
+![Conversa no ZapZap Lite, no modo escuro, com calçadão no fundo](site/img/conversa.webp)
 
-<p align="center"><strong>WhatsApp, native and fast.</strong><br>A lightweight WhatsApp app for Linux, macOS, and Windows.</p>
+> [!WARNING]
+> **Em fase de testes e não oficial.** Este app não tem ligação com o WhatsApp nem com a Meta.
+> O WhatsApp diz que usar apps não oficiais [viola os termos dele](https://faq.whatsapp.com/1217634902127718),
+> e a sua conta pode ser suspensa. Use por sua conta e risco, e de preferência comece com um número secundário.
 
-<p align="center">
-  <a href="https://zapfast.rocks/download/"><strong>Download</strong></a> ·
-  <a href="https://zapfast.rocks/getting-started/">Getting started</a> ·
-  <a href="https://zapfast.rocks/using-zapfast/">User guide</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a>
-</p>
+## O que ele faz
 
-<p align="center">
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Built_with-Rust-00a884" alt="Built with Rust"></a>
-  <a href="https://zapfast.rocks/download/"><img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-24292f" alt="Linux, macOS, and Windows"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-00a884" alt="MIT license"></a>
-</p>
+- **Fica com a sua cara:** cinco cores, modo claro e escuro, calçadão, cobogó, zigue-zague ou a sua foto no fundo
+- **Reação rápida:** o joinha à mão, e dois cliques na mensagem já reagem
+- **Status silenciados** guardados numa pasta que você abre se quiser
+- **Foto vira figurinha** com o botão direito
+- **Desfazer envio:** opcional, o texto espera 5 segundos antes de sair
+- **Avisos por conversa:** som, texto escondido e, no grupo, só quando marcarem você
+- **Zito**, o mascote, que dá pra desligar
 
-ZapFast is a WhatsApp client written in Rust with
-[egui](https://www.egui.rs) and [fastframe](https://fastframe.dev), the
-framework behind a family of native desktop apps. It links to your phone as a
-companion device through
-[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) and has no browser
-engine. In our Linux test it opens in under a second and uses about 200 MB of
-idle RAM, against 1.13 GB for WhatsApp Web.
-[See the measurements](https://zapfast.rocks/benchmarks/).
+**O que ele não faz:** envio em massa, robô, resposta automática, mostrar mensagem apagada ou burlar foto de visualização única.
 
-The interface is available in English, Chinese (Simplified and Traditional),
-Arabic, Czech, Dutch, French, German, Hebrew, Indonesian, Italian, Javanese,
-Polish, Portuguese (Brazil and Portugal), Russian, Spanish, Sundanese, Turkish,
-and Ukrainian.
+## Baixar
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
-  <img src="docs/screenshot.png" alt="ZapFast showing a conversation with an attachment, voice messages, reactions, a quoted reply, and a link preview">
-</picture>
+O download para Windows ainda não foi liberado. Quem programa já pode montar o app a partir do código.
+A versão web que conecta no WhatsApp ainda não existe: a página mostra só uma prévia do visual.
 
-<details>
-<summary><strong>Watch ZapFast in action</strong></summary>
+## Montar no Windows
 
-https://github.com/user-attachments/assets/2bf86b54-45fc-4add-8de7-c426c3cdad9b
-
-</details>
-
-[Features](#your-chats-on-your-desktop) · [Install](#install) · [Link your phone](#link-your-phone) · [Help](#guides-and-help)
-
-## Your chats, on your desktop
-
-| Feature | What you can do |
-|---|---|
-| **Messages** | Send formatted text, replies, edits, reactions, forwards, pictures, files, stickers, GIFs, polls, and voice messages. |
-| **Media in the chat** | Play voice messages, videos, round video messages, GIFs, and animated stickers in place. |
-| **Your history** | Keep your chats in an encrypted archive on this computer, fetch older messages from your phone as you scroll, and export locally saved chat history as text or a ZIP with downloaded attachments. |
-| **Several numbers** | Link more than one WhatsApp number and switch between them in one window. |
-| **Desktop controls** | Use keyboard shortcuts, select and copy text across messages, and stay linked in the tray with notifications. |
-| **Themes** | Choose light, dark, system appearance, or custom colours. On Omarchy, follow your desktop theme. |
-| **Privacy** | Hide locked chats behind a code, or the whole window behind an app lock. Nothing goes to a server of ours. |
-
-## Install
-
-On Linux and macOS, run:
+Precisa de Rust, do Visual Studio Build Tools com C++, CMake e Git Bash. Dentro da pasta do projeto:
 
 ```sh
-curl -fsSL https://zapfast.rocks/install | sh
+. scripts/lite/env.sh
+cargo run --features demo -- --demo     # conversas de mentira, sem conta
+cargo build --release --locked          # app final em target/release
 ```
 
-On Linux it adds Plenty's signed package repository and installs ZapFast,
-so it updates with your system; on a Mac it uses Homebrew. On Windows, run
-the installer from the [Download page](https://zapfast.rocks/download/#windows).
-If none of that fits, the Download page has
-[every other way to install](https://zapfast.rocks/download/#if-the-installer-doesnt-work),
-and [Getting started](https://zapfast.rocks/getting-started/) shows how to
-build from source.
+Só o Windows foi testado. As pastas `docs/` e `packaging/` ainda são as do ZapFast.
 
-## Link your phone
+## Privacidade
 
-1. Open ZapFast. It shows a QR code.
-2. On your phone, open WhatsApp, then **Settings**, **Linked devices**,
-   **Link a device**, and scan the code. Or click **Link with phone number**
-   and enter the eight-character code on your phone.
-3. Your recent chats arrive from the phone. Older messages follow as you
-   scroll up.
+Não temos servidor: o app fala direto com o WhatsApp. Alguns recursos falam com outros sites quando você usa:
+prévia de link (o site do link), GIFs (GIPHY) e pacotes de figurinhas do Signal (Signal).
 
-The link survives restarts, and your phone does not need to stay online to
-read what ZapFast has already stored. See
-[Getting started](https://zapfast.rocks/getting-started/) for the full
-walkthrough and [How it links](https://zapfast.rocks/how-it-links/) for the
-details.
+## Licença e créditos
 
-## Guides and help
+[MIT](LICENSE). Feito em cima do [ZapFast](https://github.com/crmne/zapfast), de Carmine Paolino, com a
+biblioteca [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust). WhatsApp é marca da WhatsApp LLC.
 
-The complete guide lives at **[zapfast.rocks](https://zapfast.rocks/)**.
+Problemas do ZapZap Lite vão nas [Issues daqui](https://github.com/odavyyy/zapzap-lite/issues), não nas do ZapFast.
 
-| You want to… | Read |
-|---|---|
-| Know what ZapFast does and does not do yet | [What is ZapFast?](https://zapfast.rocks/what-is-zapfast/) |
-| Link your phone or build from source | [Getting started](https://zapfast.rocks/getting-started/) |
-| Learn messages, stickers, polls, and shortcuts | [Using ZapFast](https://zapfast.rocks/using-zapfast/) |
-| Find settings, stored files, encryption, the app lock, and updates | [Settings and files](https://zapfast.rocks/settings-and-files/) |
-| Make your own theme | [Making a theme](https://zapfast.rocks/themes/) |
-| Understand what stays on this computer | [How it links](https://zapfast.rocks/how-it-links/) |
-| Understand account risk | [Account safety](https://zapfast.rocks/what-is-zapfast/#account-safety) |
-| Report a bug or propose a feature | Read [Contributing](CONTRIBUTING.md), then use the [issue forms](https://github.com/crmne/zapfast/issues/new/choose). |
-
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull
-request. To look at the interface without a WhatsApp account, run:
-
-```sh
-cargo run --features demo -- --demo
-```
-
-[AGENTS.md](AGENTS.md) describes the architecture, [DEMO.md](DEMO.md) the
-demo pages, screenshots, and recorded tours, and
-[PACKAGING.md](PACKAGING.md) releases and packages.
-
-Native notifications use Fastframe on Linux, macOS and Windows. ZapFast keeps
-its account/chat routing, privacy settings, notification limits and sound
-previews. Clicks open the announced message; reading a chat withdraws its
-tracked notifications. OS permissions and notification presentation still apply.
-
-
-## More native apps
-
-**Want Spotify just as fast and native?** [Spotifast](https://spotifast.rocks)
-is ZapFast's sibling. Both are built on
-[fastframe](https://fastframe.dev).
-
-## Acknowledgements
-
-ZapFast uses [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust),
-[egui](https://www.egui.rs), [fastframe](https://fastframe.dev), the
-[Inter](https://rsms.me/inter/) typeface and Noto Color Emoji (OFL), and
-[Lucide](https://lucide.dev) icons (ISC), also used for the chat wallpaper
-doodles. The notification sounds are [Pidgin](https://pidgin.im)'s, under the
-GPL-2.0 (see `assets/sounds/`).
-
-ZapFast is an unofficial client and is not affiliated with WhatsApp or Meta.
-Using an unofficial client may be against WhatsApp's terms of service and
-could get an account suspended. Use it at your own risk. WhatsApp is a
-trademark of WhatsApp LLC.
-
-Licensed under the [MIT License](LICENSE).
-
-## Star history
-
-<a href="https://www.star-history.com/?repos=crmne%2Fzapfast&amp;type=date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=crmne/zapfast&amp;type=date&amp;theme=dark">
-    <img alt="ZapFast GitHub stars over time" src="https://api.star-history.com/chart?repos=crmne/zapfast&amp;type=date">
-  </picture>
-</a>
+Feito por [Davy](https://github.com/odavyyy).

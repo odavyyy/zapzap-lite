@@ -2964,6 +2964,14 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
         mute_menu(app, ui, chat, now);
     }
     sound_menu(app, ui, chat);
+    if super::menu::item(
+        ui,
+        Some(Icon::Bell),
+        crate::lite::say(locale, "Avisos", "Notifications"),
+    ) {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ChatAlerts(chat.id.clone())));
+    }
     voice_speed_menu(app, ui, chat);
     labels::chat_menu(app, ui, chat);
     let lock_label = if chat.locked {

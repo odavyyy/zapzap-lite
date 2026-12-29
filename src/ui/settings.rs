@@ -8,6 +8,7 @@ use crate::app::App;
 use crate::bidi::{PainterExt as _, ResponseExt as _, TextEditExt as _};
 use crate::calls::DeviceKind;
 use crate::i18n::Locale;
+use crate::lite::{SettingsPart, SettingsPlace};
 use crate::model::{Action, Dialog, Page};
 use crate::privacy::{PrivacyChoice, PrivacyKind};
 use crate::settings::{Settings, ThemeChoice, WallpaperColor};
@@ -133,13 +134,15 @@ enum Control {
 
 /// A titled card of settings, drawn only when the search leaves a row in it.
 struct Section {
+    part: SettingsPart,
     title: Text,
     entries: Vec<(Row, Control)>,
 }
 
 impl Section {
-    fn new(title: Text) -> Self {
+    fn new(part: SettingsPart, title: Text) -> Self {
         Self {
+            part,
             title,
             entries: Vec::new(),
         }
@@ -206,13 +209,13 @@ impl Section {
     }
 
     /// Draws the section, returning whether anything in it matched.
-    fn show(self, ui: &mut egui::Ui, app: &mut App, filter: &Filter) -> bool {
+    fn show(self, ui: &mut egui::Ui, app: &mut App, filter: &Filter, titled: bool) -> bool {
         let (title, entries) = self.visible(filter);
         if entries.is_empty() {
             return false;
         }
         let palette = app.palette;
-        section(ui, &palette, &title.shown, |ui| {
+        section(ui, &palette, titled.then_some(&*title.shown), |ui| {
             for (row, control) in entries {
                 match control {
                     Control::Row(control) => widgets::setting_row(
@@ -256,8 +259,37 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         TITLE_MIN_CONTENT,
     );
+    // A search looks through every page.
+    let searching = !app.settings_search.trim().is_empty();
+    let sections = sections(app);
+    let place = match app.settings_place {
+        SettingsPlace::Part(part)
+            if !sections
+                .iter()
+                .any(|section| section.part == part && !section.entries.is_empty()) =>
+        {
+            SettingsPlace::Menu
+        }
+        place => place,
+    };
+    let open = match place {
+        SettingsPlace::Part(part) if !searching => Some(part),
+        _ => None,
+    };
+    let heading = sections
+        .iter()
+        .find(|section| Some(section.part) == open)
+        .map_or_else(
+            || crate::i18n::gettext(locale, "Settings"),
+            |section| section.title.shown.clone(),
+        );
+    // Each page keeps its own scroll position.
+    let salt = match open {
+        Some(part) => format!("settings-{part:?}"),
+        None => "settings".to_owned(),
+    };
     egui::ScrollArea::vertical()
-        .id_salt("settings")
+        .id_salt(salt)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // The column keeps a readable width and sits in the middle of a
@@ -293,22 +325,34 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         )
                         .clicked()
                         {
-                            app.actions.push(Action::Open(Page::Chats));
+                            app.actions.push(if open.is_some() {
+                                Action::ShowSettings(SettingsPlace::Menu)
+                            } else {
+                                Action::Open(Page::Chats)
+                            });
                         }
-                        theme::text(
-                            ui,
-                            crate::i18n::gettext(locale, "Settings"),
-                            theme::bold(24.0),
-                            palette.text,
-                        );
+                        theme::text(ui, heading, theme::bold(24.0), palette.text);
                     });
                     ui.add_space(14.0);
-                    search(app, ui);
-                    ui.add_space(6.0);
+                    if open.is_none() {
+                        search(app, ui);
+                        ui.add_space(6.0);
+                    }
+                    if place == SettingsPlace::Menu && !searching {
+                        let parts: Vec<_> = sections
+                            .iter()
+                            .filter(|section| !section.entries.is_empty())
+                            .map(|section| (section.part, section.title.shown.clone()))
+                            .collect();
+                        super::lite::settings_menu(app, ui, &parts);
+                        return;
+                    }
                     let filter = Filter::new(&app.settings_search);
                     let mut found = false;
-                    for section in sections(app) {
-                        found |= section.show(ui, app, &filter);
+                    for section in sections {
+                        if open.is_none_or(|part| part == section.part) {
+                            found |= section.show(ui, app, &filter, open.is_none());
+                        }
                     }
                     if !found {
                         ui.add_space(24.0);
@@ -437,7 +481,15 @@ fn sections(app: &App) -> Vec<Section> {
     let locale = app.locale;
     let palette = app.palette;
 
-    let mut appearance = Section::new(translated(locale, "Appearance"));
+    let mut appearance = Section::new(SettingsPart::Appearance, translated(locale, "Appearance"));
+    let mut personal = Section::new(
+        SettingsPart::Personal,
+        crate::lite::say(locale, "Personalização", "Personalisation").into(),
+    );
+    let mut visual = Section::new(
+        SettingsPart::Visual,
+        crate::lite::say(locale, "Desempenho e visual", "Performance and visuals").into(),
+    );
     let status = app
         .custom_themes
         .status(app.settings.custom_theme.as_deref());
@@ -448,22 +500,31 @@ fn sections(app: &App) -> Vec<Section> {
         app.accounts.len(),
     );
     appearance.row(translated(locale, "Theme"), detail, theme_picker);
-    appearance.row(
-        translated(locale, "Font"),
-        translated(
-            locale,
-            "System is your desktop's interface font. Inter looks the same on every computer.",
-        ),
-        font_picker,
+    let say = |portuguese, english| crate::lite::say(locale, portuguese, english);
+    appearance.row(say("Cor", "Colour"), "", super::lite::accents);
+    personal.block(
+        vec![
+            say("Fundo da conversa", "Chat background").into(),
+            say("Papel de parede", "Wallpaper").into(),
+        ],
+        super::lite::backgrounds,
     );
-    appearance.row(
-        translated(locale, "Wallpaper"),
-        Text::default(),
+    personal.row(
+        say("Mais fundos", "More backgrounds"),
+        say(
+            "Outras cores e a sua própria foto.",
+            "Other colours and your own picture.",
+        ),
         move |ui, app| {
             let label = if app.account().settings.wallpaper_image.is_some() {
                 crate::i18n::gettext(app.locale, "Image").into_owned()
             } else {
-                wallpaper_label(app.locale, app.settings.wallpaper_color_for(palette.dark))
+                match app.settings.wallpaper_color_for(palette.dark) {
+                    crate::settings::WallpaperColor::Theme => {
+                        crate::lite::say(app.locale, "Escolher", "Choose").to_owned()
+                    }
+                    color => wallpaper_label(app.locale, color),
+                }
             };
             if theme::soft_button(
                 ui,
@@ -480,6 +541,43 @@ fn sections(app: &App) -> Vec<Section> {
                 app.actions.push(Action::Open(Page::Wallpaper));
             }
         },
+    );
+    appearance.row(
+        translated(locale, "Font"),
+        translated(
+            locale,
+            "System is your desktop's interface font. Inter looks the same on every computer.",
+        ),
+        font_picker,
+    );
+    personal.row(
+        say("Balões", "Bubbles"),
+        say("O formato das mensagens.", "The shape of messages."),
+        super::lite::corners,
+    );
+    personal.row(
+        say("Dois cliques na mensagem", "Double-click a message"),
+        say(
+            "Reagir usa o emoji que você mais usa.",
+            "React sends the emoji you use most.",
+        ),
+        super::lite::double_click,
+    );
+    personal.toggle(
+        say("Mostrar o Zito", "Show Zito"),
+        say(
+            "O mascote aparece nos avisos e nas telas vazias.",
+            "The mascot appears in notifications and on empty pages.",
+        ),
+        |settings| &mut settings.lite.zito,
+    );
+    visual.row(
+        say("Animações", "Animations"),
+        say(
+            "Rolagem, menus e botões. Desligadas, tudo muda na hora.",
+            "Scrolling, menus and buttons. Off, everything changes at once.",
+        ),
+        super::lite::animations,
     );
     appearance.row(
         translated(locale, "Zoom"),
@@ -533,11 +631,20 @@ fn sections(app: &App) -> Vec<Section> {
         );
     }
 
-    let mut chats = Section::new(translated(locale, "Chats"));
+    let mut chats = Section::new(SettingsPart::Chats, translated(locale, "Chats"));
     chats.toggle(
         translated(locale, "Enter sends"),
         keyed(translated(locale, "When off, Ctrl+Enter sends.")),
         |settings| &mut settings.enter_sends,
+    );
+    chats.toggle(
+        crate::lite::say(locale, "Desfazer envio", "Undo send"),
+        crate::lite::say(
+            locale,
+            "O texto espera 5 segundos antes de sair, com um botão para desistir.",
+            "A text waits 5 seconds before it goes, with a button to take it back.",
+        ),
+        |settings| &mut settings.lite.undo_send,
     );
     chats.account_toggle(
         translated(locale, "Download files automatically"),
@@ -625,7 +732,10 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut notifications = Section::new(translated(locale, "Notifications"));
+    let mut notifications = Section::new(
+        SettingsPart::Notifications,
+        translated(locale, "Notifications"),
+    );
     notifications.account_toggle(
         translated(locale, "Desktop notifications"),
         translated(
@@ -684,7 +794,7 @@ fn sections(app: &App) -> Vec<Section> {
         notifications.row(title, description, |ui, app| sound_control(ui, app, true));
     }
 
-    let mut devices = Section::new(translated(locale, "Audio and video"));
+    let mut devices = Section::new(SettingsPart::Devices, translated(locale, "Audio and video"));
     devices.row(
         translated(locale, "Microphone"),
         translated(locale, "For voice messages and calls."),
@@ -704,7 +814,7 @@ fn sections(app: &App) -> Vec<Section> {
         |ui, app| device_picker(ui, app, DeviceKind::Camera),
     );
 
-    let mut privacy = Section::new(translated(locale, "Privacy"));
+    let mut privacy = Section::new(SettingsPart::Privacy, translated(locale, "Privacy"));
     let receipts_note = if app.account_receipts_off {
         translated(locale, "Off for your account, so only groups get them.")
     } else {
@@ -804,7 +914,7 @@ fn sections(app: &App) -> Vec<Section> {
         });
     }
 
-    let mut system = Section::new(translated(locale, "System"));
+    let mut system = Section::new(SettingsPart::System, translated(locale, "System"));
     // A closed Mac app stays in the Dock, which brings its window back, so
     // on macOS the same setting decides only the menu-bar item.
     if cfg!(target_os = "macos") {
@@ -854,31 +964,32 @@ fn sections(app: &App) -> Vec<Section> {
             },
         );
     }
-    system.toggle(
-        translated(locale, "Check for updates"),
-        translated(
-            locale,
-            "Asks GitHub once a day, sending only the ZapFast version.",
-        ),
-        |settings| &mut settings.check_for_updates,
-    );
-    system.row(
-        translated(locale, "Check for updates now"),
-        update_status(app),
-        move |ui, app| {
-            let checking = app.update_check == crate::updates::CheckState::Checking;
-            let label = crate::i18n::gettext(locale, "Check now");
-            let clicked = ui
-                .add_enabled_ui(!checking, |ui| {
-                    theme::pill_button(ui, &app.palette, &label, false).clicked()
-                })
-                .inner;
-            if clicked {
-                app.actions.push(Action::CheckForUpdates);
-            }
-        },
-    );
-    system.toggle(
+    if crate::lite::UPDATES {
+        system.toggle(
+            translated(locale, "Check for updates"),
+            translated(
+                locale,
+                "Asks GitHub once a day, sending only the ZapFast version.",
+            ),
+            |settings| &mut settings.check_for_updates,
+        );
+        system.row(
+            translated(locale, "Check for updates now"),
+            update_status(app),
+            move |ui, app| {
+                let checking = app.update_check == crate::updates::CheckState::Checking;
+                let label = crate::i18n::gettext(locale, "Check now");
+                let clicked = ui
+                    .add_enabled_ui(!checking, |ui| {
+                        theme::pill_button(ui, &app.palette, &label, false).clicked()
+                    })
+                    .inner;
+                if clicked {
+                    app.actions.push(Action::CheckForUpdates);
+                }
+            },
+        );
+        system.toggle(
         translated(locale, "Download updates automatically"),
         translated(
             locale,
@@ -886,6 +997,7 @@ fn sections(app: &App) -> Vec<Section> {
         ),
         |settings| &mut settings.download_updates_automatically,
     );
+    }
     let environment = app
         .settings
         .proxy
@@ -955,7 +1067,7 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut account_section = Section::new(translated(locale, "Account"));
+    let mut account_section = Section::new(SettingsPart::Account, translated(locale, "Account"));
     if linked {
         account_section.block(
             vec![
@@ -973,7 +1085,7 @@ fn sections(app: &App) -> Vec<Section> {
         );
     }
 
-    let mut files = Section::new(translated(locale, "Files"));
+    let mut files = Section::new(SettingsPart::Files, translated(locale, "Files"));
     // The account on screen: each number keeps its own archive and media.
     let state = app.account().dirs.state.clone();
     let open_folder = crate::i18n::gettext(locale, "Open folder");
@@ -1061,10 +1173,10 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut about_section = Section::new(translated(locale, "About"));
+    let mut about_section = Section::new(SettingsPart::About, translated(locale, "About"));
     about_section.block(
         vec![
-            "ZapFast".into(),
+            crate::lite::NAME.into(),
             translated(locale, "Keyboard shortcuts"),
             translated(locale, "Source code"),
         ],
@@ -1073,6 +1185,8 @@ fn sections(app: &App) -> Vec<Section> {
 
     vec![
         appearance,
+        personal,
+        visual,
         chats,
         notifications,
         devices,
@@ -1336,22 +1450,8 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
         {
             app.actions.push(Action::OpenThemesFolder);
         }
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::ExternalLink),
-            &crate::i18n::gettext(app.locale, "How to make a theme"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::OpenUrl(THEMES_GUIDE.to_owned()));
-        }
     });
 }
-
-/// The website's page on writing a theme.
-const THEMES_GUIDE: &str = "https://zapfast.rocks/themes/";
 
 /// The interface language menu.
 fn font_picker(ui: &mut egui::Ui, app: &mut App) {
@@ -1437,18 +1537,13 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                 Layout::top_down(Align::Min).with_main_align(Align::Min),
                 |ui| {
                     let section = ui.max_rect();
-                    let header = Rect::from_min_size(
-                        section.left_top(),
-                        vec2(left_width, HEADER_HEIGHT),
-                    );
+                    let header =
+                        Rect::from_min_size(section.left_top(), vec2(left_width, HEADER_HEIGHT));
                     ui.painter().rect_filled(header, 0.0, palette.panel);
                     ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(header)
-                            .layout(
-                                super::mirror::start_to_end(rtl, Align::Center)
-                                    .with_main_align(start),
-                            ),
+                        egui::UiBuilder::new().max_rect(header).layout(
+                            super::mirror::start_to_end(rtl, Align::Center).with_main_align(start),
+                        ),
                         |ui| {
                             ui.add_space(24.0);
                             if theme::icon_button(
@@ -1485,24 +1580,6 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                                 .id_salt("wallpaper-palette")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    ui.allocate_ui_with_layout(
-                                        vec2(palette_width, 28.0),
-                                        Layout::top_down(Align::Center),
-                                        |ui| {
-                                            let mut doodles = app.settings.show_wallpaper;
-                                            let add_doodles = crate::i18n::gettext(app.locale, "Add doodles");
-                                            let checkbox = super::mirror::in_place(ui, |ui| ui.checkbox(&mut doodles, crate::bidi::atom(&*add_doodles)))
-                                                .bidi_name(&add_doodles);
-                                            checkbox.bidi_hover_text(crate::i18n::gettext(
-                                                app.locale,
-                                                "Show the default doodles over the selected colour.",
-                                            ));
-                                            if doodles != app.settings.show_wallpaper {
-                                                app.actions.push(Action::SetWallpaperDoodles(doodles));
-                                            }
-                                        },
-                                    );
-                                    ui.add_space(12.0);
                                     image_buttons(app, ui, palette_width);
                                     ui.add_space(18.0);
                                     let button_width = 80.0;
@@ -1521,13 +1598,10 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                                                 app.settings.wallpaper_color_for(palette.dark);
                                             for color in WallpaperColor::choices(palette.dark) {
                                                 if wallpaper_color_button(
-                                                    ui,
-                                                    &palette,
-                                                    app.locale,
-                                                    *color,
-                                                    selected,
+                                                    ui, &palette, app.locale, *color, selected,
                                                 ) {
-                                                    app.actions.push(Action::SetWallpaperColor(*color));
+                                                    app.actions
+                                                        .push(Action::SetWallpaperColor(*color));
                                                 }
                                             }
                                         });
@@ -1549,10 +1623,8 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                 Layout::top_down(Align::Min).with_main_align(Align::Min),
                 |ui| {
                     let section = ui.max_rect();
-                    let header = Rect::from_min_size(
-                        section.left_top(),
-                        vec2(preview_width, HEADER_HEIGHT),
-                    );
+                    let header =
+                        Rect::from_min_size(section.left_top(), vec2(preview_width, HEADER_HEIGHT));
                     ui.painter().rect_filled(header, 0.0, palette.panel);
                     ui.painter().bidi_text(
                         header.center(),
@@ -1796,12 +1868,14 @@ fn storage_bar_row(
 fn section(
     ui: &mut egui::Ui,
     palette: &Palette,
-    title: &str,
+    title: Option<&str>,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    ui.add_space(12.0);
-    theme::text(ui, title, theme::bold(18.0), palette.text);
-    ui.add_space(8.0);
+    if let Some(title) = title {
+        ui.add_space(12.0);
+        theme::text(ui, title, theme::bold(18.0), palette.text);
+        ui.add_space(8.0);
+    }
     Frame::new()
         .fill(theme::blend(palette.panel, palette.surface, 0.5))
         .stroke(Stroke::new(1.0, palette.outline))
@@ -2062,7 +2136,7 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         super::mirror::vertical(ui, |ui| {
             theme::text(
                 ui,
-                format!("ZapFast {}", env!("CARGO_PKG_VERSION")),
+                format!("{} {}", crate::lite::NAME, env!("CARGO_PKG_VERSION")),
                 theme::semibold(16.0),
                 palette.text,
             );
@@ -2576,7 +2650,7 @@ mod tests {
     }
 
     fn window(locale: Locale) -> Section {
-        let mut window = Section::new(translated(locale, "Notifications"));
+        let mut window = Section::new(SettingsPart::About, translated(locale, "Notifications"));
         window.toggle("Check for updates", "Ask GitHub once a day.", |settings| {
             &mut settings.check_for_updates
         });
@@ -2685,13 +2759,13 @@ mod tests {
 
     #[test]
     fn blocks_are_found_by_their_keywords() {
-        let mut account = Section::new(translated(Locale::English, "Account"));
+        let mut account = Section::new(SettingsPart::About, translated(Locale::English, "Account"));
         account.block(
             vec![translated(Locale::English, "Unlink this computer")],
             |_, _| {},
         );
         assert_eq!(account.visible(&Filter::new("unlink")).1.len(), 1);
-        let mut account = Section::new(translated(Locale::English, "Account"));
+        let mut account = Section::new(SettingsPart::About, translated(Locale::English, "Account"));
         account.block(Vec::new(), |_, _| {});
         assert!(account.visible(&Filter::new("unlink")).1.is_empty());
     }

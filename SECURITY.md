@@ -5,7 +5,7 @@
 Please don't open a public issue or discussion for a security problem. Report
 it privately instead:
 
-[Report a vulnerability](https://github.com/crmne/zapfast/security/advisories/new)
+[Report a vulnerability](https://github.com/odavyyy/zapzap-lite/security/advisories/new)
 
 Only you and the maintainers can see the report. Please say which version and
 system you use, what can go wrong, and how to reproduce it. Leave out real

@@ -995,6 +995,12 @@ pub struct App {
     /// The wheel step, and on Linux the touchpad's scale, glide and axis
     /// lock.
     pub(crate) scrolling: fastframe_scroll::Scrolling,
+    /// A text waiting out the time to take it back.
+    pub(crate) held_text: Option<crate::lite::HeldText>,
+    /// The staged attachment the sticker maker is open on.
+    sticker_attachment: Option<AttachmentId>,
+    /// Eases the wheel's notches.
+    wheel_ease: crate::lite_scroll::WheelEase,
     /// Keeps a scroll gesture with the pane it began over.
     pub scroll_route: ScrollRoute,
 
@@ -1112,6 +1118,7 @@ pub struct App {
     pub focus_search: bool,
     /// What the Settings page is filtered by.
     pub settings_search: String,
+    pub settings_place: crate::lite::SettingsPlace,
     pub focus_settings_search: bool,
     pub quit_requested: bool,
     pub window_focused: bool,
@@ -1690,8 +1697,8 @@ fn tray_config(lockable: bool, locale: crate::i18n::Locale) -> fastframe_tray::C
     use crate::i18n::gettext;
     use fastframe_tray::MenuItem;
     fastframe_tray::Config {
-        id: "zapfast",
-        title: "ZapFast".into(),
+        id: crate::lite::SLUG,
+        title: crate::lite::NAME.into(),
         icon: crate::util::app_icon_rgba,
         template_icon: Some(crate::util::tray_template_rgba),
         // The icon changes with the unread count, which a host that has the
@@ -1983,6 +1990,7 @@ impl App {
                 ThemeChoice::Messages => Palette::messages(),
                 _ => Palette::dark(),
             });
+        let palette = settings.lite_palette(palette);
         let locale = crate::i18n::resolve(settings.interface_language);
         // With a password set, ZapFast starts locked.
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
@@ -2159,6 +2167,9 @@ impl App {
             picture_brush: Default::default(),
             picture_marks: Default::default(),
             scrolling: fastframe_scroll::Scrolling::default(),
+            held_text: None,
+            sticker_attachment: None,
+            wheel_ease: Default::default(),
             scroll_route: ScrollRoute::default(),
             page: Page::Chats,
             dialog: None,
@@ -2212,6 +2223,7 @@ impl App {
             focus_composer: false,
             focus_search: false,
             settings_search: String::new(),
+            settings_place: crate::lite::SETTINGS_START,
             focus_settings_search: false,
             quit_requested: false,
             window_focused: false,
@@ -2831,8 +2843,11 @@ impl App {
         crate::wallpaper::Look {
             color,
             // Messages draws its conversations on a plain background.
-            doodles: self.settings.show_wallpaper
-                && self.palette.bubbles != crate::theme::BubbleStyle::Messages,
+            pattern: if self.palette.bubbles == crate::theme::BubbleStyle::Messages {
+                crate::lite::Background::Liso
+            } else {
+                self.settings.lite.background
+            },
             image: self
                 .account()
                 .settings
@@ -2900,7 +2915,8 @@ impl App {
             .iter()
             .map(|pending| pending.due)
             .min();
-        [tray_wait, settings, pending_notifications]
+        let held = self.held_text.as_ref().map(|held| held.due);
+        [tray_wait, settings, pending_notifications, held]
             .into_iter()
             .flatten()
             .min()
@@ -3362,6 +3378,16 @@ impl App {
         if !chat_notifiable(chat, now, for_us) || now - message.timestamp > max_age {
             return;
         }
+        let alert = self
+            .account()
+            .settings
+            .chat_alerts
+            .get(chat_id)
+            .copied()
+            .unwrap_or_default();
+        if alert.mentions_only && chat.is_group() && !for_us {
+            return;
+        }
         if self.reading_chat(chat_id, window_focused) {
             return;
         }
@@ -3411,7 +3437,11 @@ impl App {
             &name,
             is_group,
             &sender,
-            &self.message_text(message),
+            &if alert.hide_text {
+                crate::i18n::gettext(self.locale, "New message").into_owned()
+            } else {
+                self.message_text(message)
+            },
             account.as_deref(),
         );
         // Prefer the chat picture, then the sender picture. Cached files work
@@ -3424,6 +3454,7 @@ impl App {
             .or_else(|| self.cached_avatar(&sender));
         let waker = self.waker.clone();
         let sound = notification_sound(&self.settings, chat_sound, is_group, for_us);
+        self.notifications.zito = self.settings.lite.zito;
         self.notifications.show(
             self.locale,
             title,
@@ -3461,6 +3492,7 @@ impl App {
         let (title, body) = crate::notify::locked_lines(self.locale);
         let sound = notification_sound(&self.settings, chat_sound, is_group, false);
         let waker = self.waker.clone();
+        self.notifications.zito = self.settings.lite.zito;
         self.notifications.show(
             self.locale,
             title,
@@ -3726,6 +3758,7 @@ impl App {
                     | Dialog::SendLocation(chat)
                     | Dialog::SendContact(chat)
                     | Dialog::ConfirmDeleteChat(chat)
+                    | Dialog::ChatAlerts(chat)
                     | Dialog::ConfirmRemoveContact(chat)
                     | Dialog::ConfirmClearChat(chat)
             ) if chat == id
@@ -5124,6 +5157,7 @@ impl App {
                     ));
                 }
             }
+            Event::StatusMuted(sender, muted) => self.set_status_muted(&sender, muted),
             Event::Statuses(statuses) => {
                 // The viewer stays on the post it shows, even when the list
                 // around it changed. The viewer marks what it shows as it
@@ -8253,6 +8287,13 @@ impl App {
             self.show_all_unread = false;
             return;
         }
+        // A page of the settings goes back to their list.
+        if self.page == Page::Settings
+            && matches!(self.settings_place, crate::lite::SettingsPlace::Part(_))
+        {
+            self.settings_place = crate::lite::SettingsPlace::Menu;
+            return;
+        }
         // A place the window cannot show is forgotten by `show_location`, and
         // the step moves on to the one before it, so one press never lands on
         // a place that shows nothing. Each call takes a place off the stack,
@@ -8778,6 +8819,7 @@ impl App {
         // Whatever is typed next is watched afresh, the same link included.
         self.composer_preview = None;
         self.preview_seen = None;
+        let typed = (text.clone(), self.composer_mentions.clone());
         let (text, mentions) = self.encode_composer_mentions(&chat, text);
         let mention_everyone = self.chat(&chat).is_some_and(Chat::can_mention_everyone)
             && crate::mentions::has_everyone_token(&text);
@@ -8808,14 +8850,74 @@ impl App {
         }
         // The text is on its way, so there is nothing left to restore.
         self.store_draft(&chat, "");
-        self.backend.send(Command::SendText {
-            chat,
+        let command = Command::SendText {
+            chat: chat.clone(),
             text,
-            quoting,
+            quoting: quoting.clone(),
             mentions,
             preview,
-        });
+        };
+        if self.settings.lite.undo_send {
+            self.held_text = Some(crate::lite::HeldText {
+                account: self.account().id.clone(),
+                chat,
+                text: typed.0,
+                mentions: typed.1,
+                quoting,
+                due: Instant::now() + crate::lite::UNDO_TIME,
+                command,
+            });
+            return;
+        }
+        self.backend.send(command);
         self.follow_outgoing();
+    }
+
+    /// Sends the held text now, to the account it was written in.
+    fn send_held(&mut self) {
+        let Some(held) = self.held_text.take() else {
+            return;
+        };
+        let shown = held.account == self.account().id
+            && self.open_chat.as_deref() == Some(held.chat.as_str());
+        if let Some(account) = self
+            .accounts
+            .iter()
+            .find(|account| account.id == held.account)
+        {
+            account.backend.send(held.command);
+        }
+        if shown {
+            self.follow_outgoing();
+        }
+    }
+
+    /// Takes the held text back into its composer, before what was typed since.
+    fn undo_send(&mut self) {
+        let here = self.held_text.as_ref().is_some_and(|held| {
+            held.account == self.account().id
+                && self.open_chat.as_deref() == Some(held.chat.as_str())
+        });
+        if !here || self.editing.is_some() {
+            return;
+        }
+        let Some(held) = self.held_text.take() else {
+            return;
+        };
+        let since = std::mem::take(&mut self.composer);
+        self.composer = if since.trim().is_empty() {
+            held.text
+        } else {
+            format!("{}\n{since}", held.text)
+        };
+        self.composer_mentions.extend(held.mentions);
+        if self.reply_to.is_none() {
+            self.reply_to = held.quoting;
+        }
+        self.emoji_start = None;
+        self.mention_start = None;
+        self.focus_composer = true;
+        self.store_draft(&held.chat, &self.composer);
     }
 
     /// Snapshots selected mentions before the view queues an attachment send.
@@ -9136,7 +9238,8 @@ impl App {
         self.toasts.retain(|toast| {
             toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
         });
-        if self.settings.check_for_updates
+        if crate::lite::UPDATES
+            && self.settings.check_for_updates
             && !self.backend.is_offline()
             && self
                 .last_update_check
@@ -9188,7 +9291,7 @@ impl App {
     /// automatic check over. Finding one downloads nothing by itself: a copy
     /// a package manager owns is still told to update through it.
     fn check_for_updates(&mut self, now: Instant) {
-        if self.backend.is_offline() {
+        if !crate::lite::UPDATES || self.backend.is_offline() {
             return;
         }
         self.last_update_check = Some(now);
@@ -9201,6 +9304,19 @@ impl App {
     fn remember_to_phone(&mut self, to_phone: bool) {
         if to_phone != self.account().settings.save_contacts_to_phone {
             self.account_mut().settings.save_contacts_to_phone = to_phone;
+            self.account_mut().mark_settings_dirty();
+        }
+    }
+
+    /// Files someone's status updates in the Muted folder, or takes them out.
+    fn set_status_muted(&mut self, sender: &str, muted: bool) {
+        let list = &mut self.account_mut().settings.muted_statuses;
+        let changed = if muted {
+            list.insert(sender.to_owned())
+        } else {
+            list.remove(sender)
+        };
+        if changed {
             self.account_mut().mark_settings_dirty();
         }
     }
@@ -9504,6 +9620,7 @@ impl App {
                 palette
             }
         });
+        let palette = self.settings.lite_palette(palette);
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;
         }
@@ -9604,6 +9721,10 @@ impl App {
         let Some(action) = self.apply_call_action(action, ctx) else {
             return;
         };
+        // Whatever goes out next goes after the held text.
+        if self.held_text.is_some() && crate::lite::sends(&action) {
+            self.send_held();
+        }
         let reply_send = match &action {
             Action::SendText { chat, quoting, .. } | Action::SendLocation { chat, quoting, .. } => {
                 Some((chat.as_str(), quoting.as_ref()))
@@ -9682,6 +9803,13 @@ impl App {
                 // opens, for its microphone, speaker and camera pickers.
                 if page == Page::Settings && self.page != Page::Settings {
                     self.backend.send(Command::RefreshCallDevices);
+                }
+                // The wallpaper page goes back to the page that opened it.
+                if page == Page::Settings
+                    && !matches!(self.page, Page::Settings | Page::Wallpaper)
+                    && self.settings_place != crate::lite::SettingsPlace::All
+                {
+                    self.settings_place = crate::lite::SettingsPlace::Menu;
                 }
                 // The cache grows with every download: measure it again
                 // whenever Settings opens.
@@ -11367,11 +11495,61 @@ impl App {
                         .send(Command::ViewStickerPack { chat, message });
                 }
             }
+            Action::StickerFromFile(path) => {
+                self.sticker_attachment = None;
+                self.backend.send(Command::StickerFromPicture(
+                    crate::model::StickerSource::File(path),
+                ));
+            }
+            Action::StickerFromAttachment(id) => {
+                let source =
+                    self.pending
+                        .iter()
+                        .find(|staged| staged.id == id)
+                        .and_then(|staged| match &staged.item {
+                            Pending::Picture {
+                                width,
+                                height,
+                                rgba,
+                                ..
+                            } => Some(crate::model::StickerSource::Pixels {
+                                width: *width as u32,
+                                height: *height as u32,
+                                rgba: std::sync::Arc::clone(rgba),
+                            }),
+                            Pending::File(path) if Pending::is_picture_file(path) => {
+                                Some(crate::model::StickerSource::File(path.clone()))
+                            }
+                            _ => None,
+                        });
+                if let Some(source) = source {
+                    self.sticker_attachment = Some(id);
+                    self.backend.send(Command::StickerFromPicture(source));
+                }
+            }
+            Action::UndoSend => self.undo_send(),
+            Action::SendHeld => self.send_held(),
+            Action::SetChatAlert { chat, alert } => {
+                let alerts = &mut self.account_mut().settings.chat_alerts;
+                if alert == crate::lite::ChatAlert::default() {
+                    alerts.remove(&chat);
+                } else {
+                    alerts.insert(chat, alert);
+                }
+                self.account_mut().mark_settings_dirty();
+            }
             Action::PickStickerPicture => {
+                self.sticker_attachment = None;
                 self.backend.send(Command::PickStickerPicture);
             }
             Action::MakeSticker { send } => {
                 if let Some(draft) = self.sticker_draft.take() {
+                    // The picture left as a sticker, not as a photo.
+                    if let Some(id) = self.sticker_attachment.take()
+                        && send
+                    {
+                        self.pending.retain(|staged| staged.id != id);
+                    }
                     let chat = if send { self.open_chat.clone() } else { None };
                     let quoting = chat.as_ref().and(self.reply_to.clone());
                     self.backend.send(Command::MakeSticker {
@@ -12070,7 +12248,18 @@ impl App {
                 self.emoji_start = None;
                 self.mention_start = None;
             }
+            Action::ShowSettings(place) => {
+                self.settings_search.clear();
+                self.settings_place = place;
+                // Typed passwords do not wait in a form nobody sees.
+                if !self.app_lock.checking() {
+                    self.app_lock.form = None;
+                }
+            }
             Action::FocusSettingsSearch => {
+                if self.settings_place != crate::lite::SettingsPlace::All {
+                    self.settings_place = crate::lite::SettingsPlace::Menu;
+                }
                 self.page = Page::Settings;
                 self.focus_settings_search = true;
             }
@@ -12396,7 +12585,71 @@ impl App {
             }
             Action::SetWallpaperDoodles(show) => {
                 self.settings.show_wallpaper = show;
+                self.settings.lite.background = if show {
+                    crate::lite::Background::Desenhos
+                } else {
+                    crate::lite::Background::Liso
+                };
                 self.mark_settings_dirty();
+            }
+            Action::SetLite(chosen) => {
+                let before = std::mem::replace(&mut self.settings.lite, chosen);
+                let now = self.settings.lite.clone();
+                if before.accent != now.accent {
+                    // The colour picked shows at once: over a wallpaper colour
+                    // of its own, and over a theme that brings its colours.
+                    self.settings.wallpaper_color = Default::default();
+                    self.settings.dark_wallpaper_color = Default::default();
+                    if self.settings.custom_theme.is_some()
+                        || self.settings.theme == ThemeChoice::Messages
+                    {
+                        let theme = if self.palette.dark {
+                            ThemeChoice::Dark
+                        } else {
+                            ThemeChoice::Light
+                        };
+                        self.apply(Action::SetTheme(theme), ctx);
+                    }
+                }
+                if self.account().settings.wallpaper_image.is_some()
+                    && before.background != now.background
+                {
+                    self.apply(Action::RemoveWallpaperImage, ctx);
+                }
+                self.notifications.zito = now.zito;
+                self.mark_settings_dirty();
+                self.apply_theme(ctx);
+            }
+            Action::DoubleClickMessage { chat, message } => match self.settings.lite.double_click {
+                crate::lite::DoubleClick::Responder => {
+                    self.apply(Action::Reply(message), ctx);
+                }
+                crate::lite::DoubleClick::Reagir => {
+                    let emoji = self
+                        .conversations
+                        .get(&chat)
+                        .and_then(|conversation| conversation.message(&message))
+                        .map(|found| {
+                            crate::ui::conversation::favorite_reaction(
+                                found,
+                                &self.settings.reaction_emoji,
+                            )
+                        });
+                    if let Some(emoji) = emoji {
+                        self.apply(
+                            Action::React {
+                                chat,
+                                message,
+                                emoji,
+                            },
+                            ctx,
+                        );
+                    }
+                }
+            },
+            Action::SetStatusMuted(sender, muted) => {
+                self.set_status_muted(&sender, muted);
+                self.backend.send(Command::SetStatusMuted(sender, muted));
             }
             Action::PickWallpaperImage => self.backend.send(Command::PickWallpaperImage),
             Action::RemoveWallpaperImage => {
@@ -13372,6 +13625,14 @@ impl App {
         self.tick_audio(ctx);
         self.tick_video(ctx);
         self.apply_actions(ctx);
+        if let Some(held) = &self.held_text {
+            let left = held.due.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.send_held();
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
         let focused_now = !self.window_hidden
             && !self.app_lock.is_locked()
             && (self.window_focused || ctx.input(|input| input.viewport().focused) == Some(true));
@@ -14665,6 +14926,17 @@ impl App {
             ctx.input(|input| self.paste_keys.read(input));
         } else {
             self.scrolling.apply(ctx);
+            let animations = self.settings.lite.animations();
+            animations.install(ctx);
+            // The picture viewer zooms with the wheel and keeps the pointed-at
+            // spot still, which a notch that trails on would spoil.
+            let wheel = match animations {
+                crate::lite::Animations::Completas if self.image_preview.is_some() => {
+                    crate::lite::Animations::Leves
+                }
+                other => other,
+            };
+            self.wheel_ease.apply(ctx, wheel);
             self.route_scroll(ctx);
             // A menu paste joins the frame's input as the keyboard's own
             // would, so files and pictures still go through the same path.
@@ -15290,7 +15562,7 @@ impl App {
                     _ => (moved, lifted),
                 })
         });
-        let gliding = self.scrolling.gliding();
+        let gliding = self.scrolling.gliding() || self.wheel_ease.moving();
         self.scroll_route.route(ctx, moved, lifted, gliding);
     }
 
@@ -15308,6 +15580,7 @@ impl App {
     pub fn shutdown(&mut self) {
         self.call_tones.set(None);
         self.keep_awake.set(None);
+        self.send_held();
         self.save_state();
         self.flush_open_draft();
         self.recording = None;
@@ -27603,8 +27876,8 @@ mod tests {
         use crate::settings::FontChoice;
         let mut app = app();
         let ctx = egui::Context::default();
+        app.settings.font = FontChoice::System;
         app.attach(&ctx);
-        assert_eq!(app.settings.font, FontChoice::System);
         app.apply(Action::SetFont(FontChoice::Inter), &ctx);
         assert_eq!(app.settings.font, FontChoice::Inter);
         assert!(crate::theme::inter_chosen());
@@ -30692,6 +30965,147 @@ mod tests {
         assert!(app.pending.is_empty());
         app.background_frame(&ctx);
         assert!(app.camera.is_none());
+    }
+
+    /// An app on one open chat with the undo time on.
+    fn undo_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<Command>, String) {
+        let mut app = app();
+        let (backend, commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "15550002222@s.whatsapp.net".to_owned();
+        app.chats
+            .push(Chat::new(chat.clone(), "Undo fixture".into()));
+        app.open_chat = Some(chat.clone());
+        app.settings.lite.undo_send = true;
+        (app, commands, chat)
+    }
+
+    /// The texts that reached the backend.
+    fn sent_texts(commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> Vec<String> {
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::SendText { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn send(app: &mut App, chat: &str, text: &str) {
+        app.apply(
+            Action::SendText {
+                chat: chat.into(),
+                text: text.into(),
+                quoting: None,
+            },
+            &egui::Context::default(),
+        );
+    }
+
+    #[test]
+    fn a_text_taken_back_returns_to_the_composer_and_is_never_sent() {
+        let (mut app, mut commands, chat) = undo_app();
+        send(&mut app, &chat, "oops");
+        assert!(app.held_text.is_some());
+        app.composer = "later".into();
+        app.apply(Action::UndoSend, &egui::Context::default());
+        assert_eq!(app.composer, "oops\nlater");
+        app.shutdown();
+        assert!(sent_texts(&mut commands).is_empty());
+    }
+
+    #[test]
+    fn a_held_text_goes_when_due_even_without_a_window() {
+        let (mut app, mut commands, chat) = undo_app();
+        send(&mut app, &chat, "hello");
+        assert!(sent_texts(&mut commands).is_empty());
+        app.held_text.as_mut().unwrap().due = Instant::now();
+        app.window_hidden = true;
+        app.background_frame(&egui::Context::default());
+        assert_eq!(sent_texts(&mut commands), ["hello"]);
+        assert!(app.held_text.is_none());
+    }
+
+    #[test]
+    fn a_held_text_keeps_its_place_and_survives_quitting() {
+        let (mut app, mut commands, chat) = undo_app();
+        send(&mut app, &chat, "one");
+        send(&mut app, &chat, "two");
+        assert_eq!(sent_texts(&mut commands), ["one"]);
+        app.shutdown();
+        assert_eq!(sent_texts(&mut commands), ["two"]);
+    }
+
+    #[test]
+    fn a_picture_turned_into_a_sticker_leaves_the_strip_only_when_sent() {
+        for send in [true, false] {
+            let (mut app, mut commands, _) = undo_app();
+            let ctx = egui::Context::default();
+            app.pending.push(Staged {
+                id: 7,
+                item: Pending::Picture {
+                    width: 1,
+                    height: 1,
+                    rgba: std::sync::Arc::new(vec![255; 4]),
+                    texture: None,
+                },
+                preview: None,
+            });
+            app.apply(Action::StickerFromAttachment(7), &ctx);
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok())
+                    .any(|command| matches!(command, Command::StickerFromPicture(_)))
+            );
+            app.apply_backend_event(
+                Event::StickerPicture {
+                    path: "pasted.png".into(),
+                    width: 1,
+                    height: 1,
+                    transparent: false,
+                },
+                true,
+            );
+            assert_eq!(app.dialog, Some(Dialog::StickerMaker));
+            app.apply(Action::MakeSticker { send }, &ctx);
+            assert_eq!(app.pending.is_empty(), send);
+        }
+    }
+
+    #[test]
+    fn a_group_can_notify_only_when_we_are_mentioned() {
+        let mut app = app();
+        app.me = Some("15550001111@s.whatsapp.net".into());
+        let group = "fixture@g.us";
+        app.chats
+            .push(Chat::new(group.into(), "Group fixture".into()));
+        app.chats.last_mut().unwrap().unread = 1;
+        let mut first = message(group, "first", crate::util::now());
+        first.sender = "15550002222@s.whatsapp.net".into();
+        app.maybe_notify(group, &first);
+        assert_eq!(app.notifications.shown.len(), 1, "it notifies by default");
+        app.notifications.shown.clear();
+        app.reset_notification_throttle(group);
+        app.apply(
+            Action::SetChatAlert {
+                chat: group.into(),
+                alert: crate::lite::ChatAlert {
+                    mentions_only: true,
+                    hide_text: false,
+                },
+            },
+            &egui::Context::default(),
+        );
+        let mut plain = message(group, "plain", crate::util::now());
+        plain.sender = "15550002222@s.whatsapp.net".into();
+        app.maybe_notify(group, &plain);
+        assert!(app.notifications.shown.is_empty());
+        let mut mention = plain.clone();
+        mention.id = "mention".into();
+        mention.mentions = vec![crate::model::MentionRef {
+            user: "15550001111".into(),
+            id: "15550001111@s.whatsapp.net".into(),
+        }];
+        app.maybe_notify(group, &mention);
+        assert!(!app.notifications.shown.is_empty());
     }
 
     /// Closing the camera stages nothing.
@@ -36345,7 +36759,7 @@ mod app_lock_tests {
         app.lock_app();
         app.maybe_notify(CHAT, &message);
         let shown = app.notifications.shown.last().unwrap();
-        assert_eq!(shown.title, "ZapFast");
+        assert_eq!(shown.title, crate::lite::NAME);
         assert_eq!(shown.body, "New message");
         assert_eq!(shown.picture, None);
         assert_eq!(
@@ -36401,7 +36815,7 @@ mod app_lock_tests {
         app.settings.notification_content = false;
         app.maybe_notify(CHAT, &message);
         let shown = app.notifications.shown.last().unwrap().clone();
-        assert_eq!(shown.title, "ZapFast");
+        assert_eq!(shown.title, crate::lite::NAME);
         assert_eq!(shown.body, "New message");
         assert_eq!(shown.picture, None);
         assert_eq!(
@@ -37040,7 +37454,7 @@ mod app_lock_tests {
         let after = Instant::now();
         app.flush_pending_notifications(after + READ_SYNC_GRACE + Duration::from_millis(10));
         assert_eq!(app.notifications.shown.len(), 1);
-        assert_eq!(app.notifications.shown[0].title, "ZapFast");
+        assert_eq!(app.notifications.shown[0].title, crate::lite::NAME);
         assert_eq!(app.notifications.shown[0].body, "New message");
     }
 

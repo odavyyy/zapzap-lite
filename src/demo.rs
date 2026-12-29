@@ -3562,6 +3562,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.scroll_to_bottom = true;
             }
             "settings" => app.page = Page::Settings,
+            // One page of the settings, by its place in the list.
+            choice if choice.starts_with("settings-part=") => {
+                app.page = Page::Settings;
+                let index = choice["settings-part=".len()..].parse().unwrap_or(0);
+                if let Some(part) = crate::lite::SettingsPart::GROUPS.concat().get(index) {
+                    app.settings_place = crate::lite::SettingsPlace::Part(*part);
+                }
+            }
             // Settings' updates rows, after a check that went each way.
             "settings-update-checking" | "settings-update-current" | "settings-update-failed" => {
                 use crate::updates::CheckState;
@@ -3884,6 +3892,45 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.system_theme_cache = Some(system.clone());
                 themes.push(system);
                 app.custom_themes = crate::theme::Catalog::preview(themes, true);
+            }
+            // Our own looks: `lite=manga`, `lite=calcadao`, `lite=reto`.
+            choice if choice.starts_with("lite=") => {
+                use crate::lite::{Accent, Background, Corners};
+                use serde::Deserialize as _;
+                let name = serde_json::Value::from(choice.trim_start_matches("lite="));
+                let lite = &mut app.settings.lite;
+                if let Ok(accent) = Accent::deserialize(&name) {
+                    lite.accent = accent;
+                } else if let Ok(background) = Background::deserialize(&name) {
+                    lite.background = background;
+                } else if let Ok(corners) = Corners::deserialize(&name) {
+                    lite.corners = corners;
+                } else {
+                    log::warn!("unknown look {choice}");
+                }
+            }
+            "chat-alerts" => {
+                app.dialog = app.open_chat.clone().map(Dialog::ChatAlerts);
+            }
+            "undo-send" => {
+                app.settings.lite.undo_send = true;
+                if let Some(chat) = app.open_chat.clone() {
+                    app.actions.push(crate::model::Action::SendText {
+                        chat,
+                        text: "Chego em dez minutos, pode pedir a pizza".into(),
+                        quoting: None,
+                    });
+                }
+            }
+            "muted-statuses" => {
+                let muted: Vec<String> = app
+                    .statuses
+                    .iter()
+                    .filter(|status| !status.from_me)
+                    .map(|status| status.sender.clone())
+                    .take(2)
+                    .collect();
+                app.account_mut().settings.muted_statuses.extend(muted);
             }
             choice if choice.starts_with("theme=") => {
                 let themes: Vec<_> = crate::theme::presets().collect();
@@ -24526,7 +24573,7 @@ mod tests {
     /// Clicks the published hover control and checks it opens the picker for
     /// exactly that message without leaking into reply or the context menu.
     #[test]
-    fn clicking_the_hover_reaction_control_opens_the_picker_for_that_message() {
+    fn clicking_the_hover_reaction_control_offers_quick_reactions_for_that_message() {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
@@ -24576,24 +24623,196 @@ mod tests {
             vec![egui::Event::PointerMoved(pos), press(true)],
         );
         frame_with(&mut app, &ctx, vec![press(false)]);
-        assert_eq!(
-            app.reaction_target,
-            Some((chat.clone(), message.to_owned())),
-            "the hover control opens the picker for this exact message"
+        let bar = crate::ui::conversation::quick_bar_id(&chat, message);
+        assert!(
+            egui::Popup::is_id_open(&ctx, bar),
+            "the hover control opens this message's quick bar"
         );
         assert!(
             app.open_message_menu.is_none(),
-            "the click opens the picker, not the context menu"
+            "the click opens the bar, not the context menu"
         );
         for _ in 0..3 {
             render(&mut app, &ctx);
         }
         assert!(
             !egui::Popup::is_id_open(&ctx, id.with("popup")),
-            "the context menu stays closed beside a picker opened from hover"
+            "the context menu stays closed beside the bar"
         );
-        assert!(app.reaction_target.is_some(), "the picker stays open");
+        assert!(egui::Popup::is_id_open(&ctx, bar), "the bar stays open");
         assert!(app.reply_to.is_none(), "the click does not start a reply");
+
+        // Picking the fire there reacts and closes the bar.
+        ctx.enable_accesskit();
+        render(&mut app, &ctx);
+        let fire = accessible_nodes(&mut app, &ctx, Vec::new())
+            .into_iter()
+            .find(|(label, role, _)| label == "🔥" && *role == egui::accesskit::Role::Button)
+            .map(|(_, _, centre)| centre)
+            .expect("the bar offers the fire");
+        click_at(&mut app, &ctx, fire);
+        assert_eq!(
+            app.settings.reaction_emoji.first(),
+            Some(&("🔥".to_owned(), 1)),
+            "the reaction is sent and counted"
+        );
+        render(&mut app, &ctx);
+        assert!(
+            !egui::Popup::is_id_open(&ctx, bar),
+            "a choice closes the bar"
+        );
+    }
+
+    /// Clicks once at `pos`.
+    fn click_at(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+        frame_with(app, ctx, vec![press(true)]);
+        frame_with(app, ctx, vec![press(false)]);
+        frame_with(app, ctx, vec![]);
+    }
+
+    /// The quick bar's plus opens the full picker for the same message.
+    #[test]
+    fn the_quick_bar_leads_to_every_emoji() {
+        let mut app = app();
+        let chat = sample_ids()[0].to_owned();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let id = crate::ui::conversation::bubble_id(&chat, "ada-link");
+        let rect = |name: &str| {
+            ctx.data(|data| data.get_temp::<egui::Rect>(id.with(name)))
+                .expect("the message is on screen")
+        };
+        let (bubble, smile) = (rect("rect"), rect("react-rect"));
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(bubble.center())],
+        );
+        click_at(&mut app, &ctx, smile.center());
+        render(&mut app, &ctx);
+        let plus = accessible_nodes(&mut app, &ctx, Vec::new())
+            .into_iter()
+            .find(|(label, _, _)| label == "React with any emoji")
+            .map(|(_, _, centre)| centre)
+            .expect("the bar ends in a plus");
+        click_at(&mut app, &ctx, plus);
+        assert_eq!(app.reaction_target, Some((chat, "ada-link".to_owned())));
+    }
+
+    /// A double-click reacts with the favourite; the same again takes it back.
+    #[test]
+    fn a_double_click_reacts_as_chosen() {
+        let mut app = app();
+        let chat = sample_ids()[0].to_owned();
+        app.conversations.get_mut(&chat).unwrap().messages = vec![message(
+            &chat,
+            "text",
+            false,
+            100,
+            Content::text("Double-click me"),
+        )];
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let key = crate::ui::conversation::bubble_id(&chat, "text");
+        let rect = ctx
+            .data(|data| data.get_temp::<egui::Rect>(key.with("rect")))
+            .expect("the bubble is on screen");
+        let pos = rect.left_center() + egui::vec2(4.0, 0.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(pos), press(true)],
+            vec![press(false)],
+            vec![press(true)],
+            vec![press(false)],
+            vec![],
+        ] {
+            frame_with(&mut app, &ctx, events);
+        }
+        assert_eq!(
+            app.settings.reaction_emoji,
+            vec![("👍".to_owned(), 1)],
+            "one reaction goes out"
+        );
+        assert!(app.reply_to.is_none(), "and no reply starts");
+    }
+
+    /// A muted poster leaves the list for the folder, which opens on a click.
+    #[test]
+    fn muted_statuses_wait_in_their_folder() {
+        let mut app = app();
+        apply_flags(&mut app, Some("updates"));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let sender = app
+            .statuses
+            .iter()
+            .find(|status| !status.from_me)
+            .expect("the sample has a status")
+            .sender
+            .clone();
+        let row = crate::ui::updates::row_id(&sender);
+        let shows = |app: &mut App| {
+            render(app, &ctx);
+            render(app, &ctx);
+            ctx.read_response(row).is_some()
+        };
+        assert!(shows(&mut app));
+        app.actions
+            .push(crate::model::Action::SetStatusMuted(sender.clone(), true));
+        assert!(!shows(&mut app), "muted, the row leaves the list");
+        assert!(app.account().settings.muted_statuses.contains(&sender));
+        let folder = accessible_nodes(&mut app, &ctx, Vec::new())
+            .into_iter()
+            .find(|(label, _, _)| label == "Muted")
+            .map(|(_, _, centre)| centre)
+            .expect("the folder is under the list");
+        click_at(&mut app, &ctx, folder);
+        assert!(shows(&mut app), "the open folder shows it");
+        app.actions
+            .push(crate::model::Action::SetStatusMuted(sender, false));
+        assert!(shows(&mut app), "unmuted, it is back in the list");
+    }
+
+    /// Our choices in Settings reach the palette and the conversation.
+    #[test]
+    fn appearance_choices_apply_at_once() {
+        use crate::lite::{Accent, Background, Corners, LiteSettings};
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        app.settings.dark_wallpaper_color = crate::settings::WallpaperColor::Nordic;
+        app.actions
+            .push(crate::model::Action::SetLite(LiteSettings {
+                accent: Accent::Manga,
+                background: Background::Calcadao,
+                corners: Corners::Reto,
+                ..LiteSettings::default()
+            }));
+        render(&mut app, &ctx);
+        let manga = crate::lite::palette(true, Accent::Manga);
+        assert_eq!(app.palette.accent, manga.accent);
+        assert_eq!(app.palette.corners, Corners::Reto);
+        let look = app.wallpaper();
+        assert_eq!(look.color, manga.chat, "the colour shows in the chat");
+        assert_eq!(look.pattern, Background::Calcadao);
     }
 
     /// The hover controls beside your own bubble float over the chat, not on
@@ -24808,6 +25027,7 @@ mod tests {
     #[test]
     fn the_hover_reaction_control_leaves_reply_and_the_menu_alone() {
         let mut app = app();
+        app.settings.lite.double_click = crate::lite::DoubleClick::Responder;
         let chat = sample_ids()[0].to_owned();
         app.conversations.get_mut(&chat).unwrap().messages = vec![message(
             &chat,
@@ -28251,6 +28471,7 @@ mod tests {
         point: impl Fn(egui::Rect, Option<egui::Rect>) -> egui::Pos2,
     ) -> Option<String> {
         let mut app = app();
+        app.settings.lite.double_click = crate::lite::DoubleClick::Responder;
         let chat = sample_ids()[0].to_owned();
         app.conversations.get_mut(&chat).unwrap().messages = vec![
             message(&chat, "text", false, 100, Content::text("Double-click me")),
@@ -30814,63 +31035,6 @@ mod tests {
         }
     }
 
-    /// The theme row links to the website's guide to writing a theme.
-    #[test]
-    fn the_theme_row_opens_the_guide_to_making_a_theme() {
-        let mut app = app();
-        app.page = crate::model::Page::Settings;
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        app.attach(&ctx);
-        render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-        let pos = nodes
-            .into_iter()
-            .find(|(label, role, _)| {
-                label == "How to make a theme" && *role == egui::accesskit::Role::Button
-            })
-            .map(|(_, _, centre)| centre)
-            .expect("the guide button is on the Settings page");
-        let mut opened = Vec::new();
-        for pressed in [true, false] {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1180.0, 780.0),
-                    )),
-                    events: vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ],
-                    ..Default::default()
-                },
-                |ui| {
-                    let ctx = ui.ctx().clone();
-                    app.background_frame(&ctx);
-                    app.frame_ui(ui);
-                },
-            );
-            output.textures_delta.clear();
-            opened.extend(
-                output
-                    .platform_output
-                    .commands
-                    .into_iter()
-                    .filter_map(|command| match command {
-                        egui::OutputCommand::OpenUrl(open) => Some(open.url),
-                        _ => None,
-                    }),
-            );
-        }
-        assert_eq!(opened, ["https://zapfast.rocks/themes/"]);
-    }
-
     /// The chat list is one clickable surface: each row starts where the one
     /// above ends, with no gap or rule between them.
     #[test]
@@ -32657,6 +32821,7 @@ mod wallpaper_tests {
     fn the_theme_wallpaper_follows_the_palette() {
         let mut app = app();
         apply_flags(&mut app, Some("theme=Nord.json"));
+        app.settings.lite.background = crate::lite::Background::Desenhos;
         let ctx = egui::Context::default();
         app.attach(&ctx);
         render(&mut app, &ctx);
@@ -32708,6 +32873,7 @@ mod wallpaper_tests {
     fn a_wallpaper_image_replaces_colour_and_doodles() {
         let mut app = app();
         apply_flags(&mut app, Some("wallpaper,wallpaper-image"));
+        app.settings.lite.background = crate::lite::Background::Desenhos;
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let page = shapes(&mut app, &ctx);

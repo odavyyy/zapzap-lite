@@ -438,6 +438,8 @@ pub struct Settings {
     /// system instead of rejecting the whole file; this marks the rest.
     #[serde(skip_serializing)]
     pub(crate) messages_theme: bool,
+    /// ZapZap Lite's own choices.
+    pub lite: crate::lite::LiteSettings,
     /// The interface's typeface.
     pub font: FontChoice,
     /// Windows and Linux: draw ZapFast's own title bar and window buttons
@@ -708,9 +710,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SETTINGS_VERSION,
-            theme: ThemeChoice::System,
+            theme: ThemeChoice::Dark,
             messages_theme: false,
-            font: FontChoice::System,
+            lite: Default::default(),
+            font: FontChoice::Inter,
             custom_titlebar: false,
             interface_language: None,
             custom_theme: None,
@@ -794,6 +797,19 @@ impl Settings {
     /// The wallpaper colour for `palette`, with Theme resolved against it.
     pub fn wallpaper_background(&self, palette: &crate::theme::Palette) -> egui::Color32 {
         self.wallpaper_color_for(palette.dark).color32(palette)
+    }
+
+    /// `palette` in ZapZap Lite's colour and bubble shape. A custom theme and
+    /// Messages keep their own colours.
+    pub fn lite_palette(&self, palette: crate::theme::Palette) -> crate::theme::Palette {
+        let base = crate::lite::palette(palette.dark, Default::default());
+        let mut palette = if palette == base {
+            crate::lite::palette(palette.dark, self.lite.accent)
+        } else {
+            palette
+        };
+        palette.corners = self.lite.corners;
+        palette
     }
 
     pub(crate) fn cached_palette(&self) -> Option<crate::theme::Palette> {
@@ -1057,6 +1073,11 @@ pub struct AccountSettings {
     /// Community JIDs collapsed to their header row in the Communities tab.
     #[serde(default)]
     pub collapsed_communities: Vec<String>,
+    /// People whose status updates wait in the Muted folder.
+    #[serde(default)]
+    pub muted_statuses: std::collections::BTreeSet<String>,
+    /// How single chats notify on this computer, where they differ.
+    pub chat_alerts: std::collections::BTreeMap<String, crate::lite::ChatAlert>,
 }
 
 /// Reads a theme that may be unreadable here (a choice a newer release
@@ -1126,6 +1147,8 @@ impl Default for AccountSettings {
             theme: None,
             pinned_communities: Vec::new(),
             collapsed_communities: Vec::new(),
+            muted_statuses: Default::default(),
+            chat_alerts: Default::default(),
         }
     }
 }
@@ -1147,6 +1170,8 @@ impl AccountSettings {
             theme: Some(settings.account_theme()),
             pinned_communities: Vec::new(),
             collapsed_communities: Vec::new(),
+            muted_statuses: Default::default(),
+            chat_alerts: Default::default(),
         }
     }
 
@@ -1268,17 +1293,16 @@ mod tests {
     }
 
     #[test]
-    fn theme_defaults_to_follow_system_for_new_and_missing_settings() {
-        assert_eq!(ThemeChoice::default(), ThemeChoice::System);
-        assert_eq!(Settings::default().theme, ThemeChoice::System);
+    fn theme_defaults_to_dark_for_new_and_missing_settings() {
+        assert_eq!(Settings::default().theme, ThemeChoice::Dark);
 
         let dir = tempfile::tempdir().unwrap();
         let missing_path = dir.path().join("missing-settings.json");
-        assert_eq!(Settings::load(&missing_path).theme, ThemeChoice::System);
+        assert_eq!(Settings::load(&missing_path).theme, ThemeChoice::Dark);
 
         let path = dir.path().join("settings.json");
         std::fs::write(&path, "{}").unwrap();
-        assert_eq!(Settings::load(&path).theme, ThemeChoice::System);
+        assert_eq!(Settings::load(&path).theme, ThemeChoice::Dark);
     }
 
     /// Each theme's name goes through gettext as its own literal, so a
@@ -1340,12 +1364,11 @@ mod tests {
         assert!(settings.group_sounds);
     }
 
-    /// Settings written before the font could be chosen draw with the
-    /// platform's; the choice is saved by name.
+    /// Settings without a font draw with Inter; the choice is saved by name.
     #[test]
-    fn the_font_defaults_to_the_platform_and_is_saved_by_name() {
+    fn the_font_defaults_to_inter_and_is_saved_by_name() {
         let older: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
-        assert_eq!(older.font, FontChoice::System);
+        assert_eq!(older.font, FontChoice::Inter);
         let chosen: Settings = serde_json::from_str(r#"{"font":"inter"}"#).unwrap();
         assert_eq!(chosen.font, FontChoice::Inter);
         let saved = serde_json::to_value(&chosen).unwrap();

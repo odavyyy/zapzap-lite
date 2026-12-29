@@ -195,11 +195,24 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                     });
                 return;
             }
-            for group in &groups {
+            let (muted, shown): (Vec<_>, Vec<_>) = groups
+                .iter()
+                .partition(|group| !group.ours() && is_muted(app, &group.sender));
+            for group in shown {
                 row(app, ui, group, &mut actions);
+            }
+            if !muted.is_empty() && super::lite::muted_folder(app, ui, muted.len()) {
+                for group in muted {
+                    row(app, ui, group, &mut actions);
+                }
             }
         });
     app.actions.extend(actions);
+}
+
+/// Whether the poster's updates wait in the Muted folder.
+fn is_muted(app: &App, sender: &str) -> bool {
+    app.account().settings.muted_statuses.contains(sender)
 }
 
 /// What a poster's row says under their name: how many posts, and how many
@@ -239,7 +252,8 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Ac
         .interact(rect, row_id(&group.sender), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
-    let unseen = group.unseen() > 0;
+    // A muted poster's new updates draw no attention.
+    let unseen = group.unseen() > 0 && !is_muted(app, &group.sender);
     let stamp = crate::util::chat_stamp(locale, group.latest());
     let summary = row_summary(locale, group);
     let name = group.title(locale);
@@ -254,6 +268,29 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Ac
     });
     if response.clicked() {
         actions.push(Action::OpenStatusSender(group.sender.clone()));
+    }
+    let muted = is_muted(app, &group.sender);
+    if !group.ours() {
+        egui::Popup::context_menu(&response)
+            .width(210.0)
+            .frame(widgets::menu_frame(&palette))
+            .show(|ui| {
+                let (icon, label) = if muted {
+                    (
+                        Icon::Bell,
+                        crate::lite::say(locale, "Voltar a mostrar", "Unmute"),
+                    )
+                } else {
+                    (
+                        Icon::BellOff,
+                        crate::lite::say(locale, "Silenciar status", "Mute status"),
+                    )
+                };
+                if widgets::menu_item(ui, &palette, Some(icon), label) {
+                    actions.push(Action::SetStatusMuted(group.sender.clone(), !muted));
+                    ui.close();
+                }
+            });
     }
     if !ui.is_rect_visible(rect) {
         return;

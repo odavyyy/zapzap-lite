@@ -26,7 +26,7 @@ impl AppDirs {
     }
 
     fn platform() -> Self {
-        match Self::of("zapfast") {
+        match Self::of(crate::lite::SLUG) {
             Some(dirs) => dirs,
             None => {
                 let fallback = std::env::current_dir().unwrap_or_default();
@@ -64,7 +64,12 @@ impl AppDirs {
 
     /// Standard platform directories for the app.
     fn of(name: &str) -> Option<Self> {
-        let project = ProjectDirs::from("me", "paolino", name)?;
+        let (qualifier, author) = if name == crate::lite::SLUG {
+            ("app", "")
+        } else {
+            ("me", "paolino")
+        };
+        let project = ProjectDirs::from(qualifier, author, name)?;
         let state = project
             .state_dir()
             .map(|path| path.to_path_buf())
@@ -80,6 +85,9 @@ impl AppDirs {
     /// Adopts earlier names, newest first, without replacing existing data.
     /// Call only after acquiring the instance guard, and never for demo runs.
     pub fn adopt_previous_names(&self) -> std::io::Result<()> {
+        if !crate::lite::ZAPFAST_PAST {
+            return Ok(());
+        }
         // Only the app's own directories move. eframe's `app.ron` stays where
         // it is: ZapFast keeps its window in the settings and builds no eframe
         // storage to read that file (#874).

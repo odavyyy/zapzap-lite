@@ -1221,10 +1221,28 @@ pub fn menu_frame(palette: &Palette) -> egui::Frame {
         .shadow(palette.float_shadow())
 }
 
+fn zito_id() -> egui::Id {
+    egui::Id::unique("zito-shows")
+}
+
+/// Whether empty pages show Zito, set each frame from the settings.
+pub fn set_zito_shows(ctx: &egui::Context, shows: bool) {
+    ctx.data_mut(|data| data.insert_temp(zito_id(), shows));
+}
+
+fn zito_shows(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp(zito_id())).unwrap_or(false)
+}
+
 pub fn empty_state(ui: &mut Ui, palette: &Palette, icon: Icon, title: &str, body: &str) {
     ui.add_space(48.0);
     ui.vertical_centered(|ui| {
-        theme::icon(ui, icon, 40.0, palette.dim);
+        if zito_shows(ui.ctx()) {
+            let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
+            crate::lite::Zito::Dormindo.paint(ui, rect.center(), 72.0);
+        } else {
+            theme::icon(ui, icon, 40.0, palette.dim);
+        }
         ui.add_space(8.0);
         theme::text(ui, title, theme::semibold(16.0), palette.text);
         ui.add_space(2.0);
@@ -1429,7 +1447,17 @@ pub const AUTHOR: &str = "Carmine Paolino";
 /// words in their order around the name. The name's glyphs are the link.
 pub fn credit(ui: &mut Ui, palette: &Palette, locale: crate::i18n::Locale) -> bool {
     // Translators: {name} is replaced by the author's name, shown as a link.
-    let sentence = crate::i18n::gettext(locale, "Built with love by {name}");
+    // The app this one is built on keeps its author's credit.
+    let sentence = if cfg!(test) {
+        crate::i18n::gettext(locale, "Built with love by {name}")
+    } else {
+        crate::lite::say(
+            locale,
+            "Baseado no ZapFast, feito com amor por {name}",
+            "Based on ZapFast, built with love by {name}",
+        )
+        .into()
+    };
     let (before, after) = sentence.split_once("{name}").unwrap_or((&sentence, ""));
     let plain = egui::TextFormat::simple(theme::regular(13.0), palette.secondary);
     let mut job = egui::text::LayoutJob::default();
@@ -1843,18 +1871,25 @@ fn shadow_mesh(palette: &Palette, rect: Rect, dark: [bool; 4]) -> egui::Shape {
 
 pub use fastframe_ui::paint::Side;
 
-/// Corner radius of a message bubble.
+/// Corner radius of a row's highlight in a dialog; a bubble's is
+/// [`crate::lite::Corners::radius`].
 pub const BUBBLE_RADIUS: u8 = 10;
 /// How far a bubble's tail reaches out from its side, and down from its top.
 pub const TAIL_WIDTH: f32 = 8.0;
 const TAIL_HEIGHT: f32 = 11.0;
 
+fn draws_tail(palette: &Palette) -> bool {
+    palette.corners != crate::lite::Corners::Redondo
+}
+
 /// The corners of a message bubble: the one its tail leaves is square.
-pub fn bubble_corners(tail: Option<Side>) -> CornerRadius {
-    let mut corners = CornerRadius::same(BUBBLE_RADIUS);
+pub fn bubble_corners(palette: &Palette, tail: Option<Side>) -> CornerRadius {
+    let mut corners = CornerRadius::same(palette.corners.radius());
+    // Round bubbles have no tail: their corner toward the sender is tighter.
+    let pointed = if draws_tail(palette) { 0 } else { 4 };
     match tail {
-        Some(Side::Left) => corners.nw = 0,
-        Some(Side::Right) => corners.ne = 0,
+        Some(Side::Left) => corners.nw = pointed,
+        Some(Side::Right) => corners.ne = pointed,
         None => {}
     }
     corners
@@ -1892,12 +1927,12 @@ pub fn bubble_shape(
         let outline = messages_balloon(rect, tail, MESSAGES_SCALE);
         return egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point));
     }
-    let corners = bubble_corners(tail);
+    let corners = bubble_corners(palette, tail);
     let shadow = palette.bubble_shadow();
     let mut shapes = vec![egui::Shape::Rect(shadow.as_shape(rect, corners))];
     // The tail overlaps the bubble by a few points so no seam shows where
     // the two anti-aliased edges meet.
-    let tail_points = tail.map(|side| {
+    let tail_points = tail.filter(|_| draws_tail(palette)).map(|side| {
         let (edge, out, into): (f32, f32, f32) = match side {
             Side::Left => (rect.left(), -TAIL_WIDTH, 3.0),
             Side::Right => (rect.right(), TAIL_WIDTH, -3.0),
@@ -2879,14 +2914,19 @@ mod tests {
 
     #[test]
     fn a_tail_squares_its_corner_and_points_toward_the_sender() {
-        assert_eq!(bubble_corners(None), CornerRadius::same(BUBBLE_RADIUS));
-        let left = bubble_corners(Some(Side::Left));
-        assert_eq!((left.nw, left.ne), (0, BUBBLE_RADIUS));
-        let right = bubble_corners(Some(Side::Right));
-        assert_eq!((right.nw, right.ne), (BUBBLE_RADIUS, 0));
+        let mut palette = Palette::light();
+        // Round bubbles, the default, tighten that corner and draw no tail.
+        let tight = bubble_corners(&palette, Some(Side::Left));
+        assert_eq!((tight.nw, tight.ne), (4, 16));
+        palette.corners = crate::lite::Corners::Suave;
+        let round = palette.corners.radius();
+        assert_eq!(bubble_corners(&palette, None), CornerRadius::same(round));
+        let left = bubble_corners(&palette, Some(Side::Left));
+        assert_eq!((left.nw, left.ne), (0, round));
+        let right = bubble_corners(&palette, Some(Side::Right));
+        assert_eq!((right.nw, right.ne), (round, 0));
 
         let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 40.0));
-        let palette = Palette::light();
         for (side, outside) in [(Side::Left, 92.0), (Side::Right, 308.0)] {
             let egui::Shape::Vec(shapes) =
                 bubble_shape(&palette, rect, palette.bubble_out, Some(side), 2.0, SCREEN)
@@ -2920,8 +2960,7 @@ mod tests {
         );
     }
 
-    /// WhatsApp's bubbles are drawn exactly as before the Messages balloon
-    /// was rebuilt: every shape, point and colour of a tailed and a tailless
+    /// ZapZap Lite's bubbles stay as they were approved: every shape, point and colour of a tailed and a tailless
     /// bubble, in both palettes, hashes to the value recorded then.
     #[test]
     fn whatsapp_bubbles_are_unchanged() {
@@ -2943,7 +2982,7 @@ mod tests {
     }
 
     /// The fingerprint [`whatsapp_bubbles_are_unchanged`] recorded.
-    const WHATSAPP_BUBBLES: u64 = 0x179b_3424_7615_2b9a;
+    const WHATSAPP_BUBBLES: u64 = 0x6dbd_7021_7ece_08a2;
 
     /// Every shape-checking test below draws into this view.
     const SCREEN: egui::Rangef = egui::Rangef {

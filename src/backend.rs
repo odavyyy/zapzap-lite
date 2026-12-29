@@ -584,6 +584,8 @@ pub enum Command {
         mentions: Vec<String>,
         quoting: Option<crate::model::ReplyTarget>,
     },
+    /// Mutes or unmutes someone's status updates on the phone too.
+    SetStatusMuted(ChatId, bool),
     /// Syncs chat mute state. `Some(0)` is indefinite and `None` unmutes.
     SetMuted(ChatId, Option<i64>),
     /// Locks or unlocks a chat (the locked folder).
@@ -1004,6 +1006,8 @@ pub enum Command {
     },
     /// Chooses a picture to make a sticker from.
     PickStickerPicture,
+    /// Opens the sticker maker on a picture already here.
+    StickerFromPicture(crate::model::StickerSource),
     /// Internal: the chosen picture, its size, and whether it has see-through
     /// pixels; or an empty error when the choice was cancelled.
     StickerPicturePicked {
@@ -1939,6 +1943,8 @@ pub enum Event {
     CallLogClearFailed,
     /// The account's status updates, newest first, for the Updates page.
     Statuses(Vec<StatusUpdate>),
+    /// The phone muted or unmuted someone's status updates.
+    StatusMuted(ChatId, bool),
     /// Our status post `attempt` went out: its draft can go.
     StatusPosted {
         attempt: u64,

@@ -285,17 +285,21 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
     let center = rect.center() - vec2(0.0, 30.0);
-    theme::logo(
-        ui,
-        center - vec2(0.0, 60.0),
-        72.0,
-        palette.surface,
-        palette.dim,
-    );
+    if app.settings.lite.zito {
+        crate::lite::Zito::Acordado.paint(ui, center - vec2(0.0, 70.0), 96.0);
+    } else {
+        theme::logo(
+            ui,
+            center - vec2(0.0, 60.0),
+            72.0,
+            palette.surface,
+            palette.dim,
+        );
+    }
     ui.painter().bidi_text(
         center,
         Align2::CENTER_CENTER,
-        "ZapFast",
+        crate::lite::NAME,
         theme::bold(24.0),
         palette.text,
     );
@@ -1694,6 +1698,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             {
                 unsent_voice_strip(app, ui, samples);
             }
+            super::lite::held_strip(app, ui, &chat.id, strip_frame(&palette));
             if app.editing.is_some() {
                 edit_strip(app, ui);
             } else if let Some(reply_id) = app.reply_to.clone() {
@@ -4164,18 +4169,39 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     })
                                     .inner
                                 } else {
-                                    bubble(
+                                    let mut draw = |ui: &mut egui::Ui| {
+                                        bubble(
+                                            ui,
+                                            &view,
+                                            message,
+                                            album,
+                                            RunPlace {
+                                                show_sender,
+                                                show_avatar,
+                                                tailed,
+                                            },
+                                            &mut actions,
+                                        )
+                                    };
+                                    // One that just came rises into place.
+                                    match crate::lite::arrival(
                                         ui,
-                                        &view,
-                                        message,
-                                        album,
-                                        RunPlace {
-                                            show_sender,
-                                            show_avatar,
-                                            tailed,
-                                        },
-                                        &mut actions,
-                                    )
+                                        bubble_id(&chat.id, &message.id),
+                                        message.timestamp,
+                                    ) {
+                                        Some(part) => {
+                                            let below = vec2(0.0, 14.0 * (1.0 - part));
+                                            ui.with_visual_transform(
+                                                egui::emath::TSTransform::from_translation(below),
+                                                |ui| {
+                                                    ui.multiply_opacity(part);
+                                                    draw(ui)
+                                                },
+                                            )
+                                            .inner
+                                        }
+                                        None => draw(ui),
+                                    }
                                 };
                                 if keep_place.as_deref() == Some(message.id.as_str())
                                     && let Some(rect) = ui.ctx().data(|data| {
@@ -5422,7 +5448,12 @@ fn reaction_affordance_visible(pointer: Option<egui::Pos2>, bubble: Rect, button
     pointer.is_some_and(|pointer| bubble.union(button).contains(pointer))
 }
 
-/// Opens the reaction picker beside the message, as its hover control and
+/// The quick reaction bar the smile beside a message opens.
+pub(crate) fn quick_bar_id(chat: &str, message: &str) -> egui::Id {
+    bubble_id(chat, message).with("quick-bar")
+}
+
+/// Opens the reaction picker beside the message, as the quick bar's plus and
 /// the message list's E (`from_list`) do.
 pub(crate) fn open_reaction_picker_action(chat: &str, message: &str, from_list: bool) -> Action {
     Action::OpenReactionPicker {
@@ -5549,17 +5580,17 @@ fn reaction_affordance(
             },
         );
     }
-    if response
+    // The smile offers the reactions used most, and a plus for all of them.
+    let count = quick_reactions(message, view.reaction_emoji).len() as f32 + 1.0;
+    egui::Popup::menu(&response)
+        .id(quick_bar_id(&view.chat.id, &message.id))
+        .align(egui::RectAlign::TOP)
+        .width(count * 36.0)
+        .frame(widgets::menu_frame(&view.palette))
+        .show(|ui| quick_reaction_row(ui, view, message, false, actions));
+    response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .bidi_hover_text(crate::i18n::gettext(view.locale, "React"))
-        .clicked()
-    {
-        actions.push(open_reaction_picker_action(
-            &view.chat.id,
-            &message.id,
-            false,
-        ));
-    }
+        .bidi_hover_text(crate::i18n::gettext(view.locale, "React"));
     if reply_fits {
         let reply = ui.interact(reply_rect, bubble.id.with("reply"), Sense::CLICK);
         if ui.is_rect_visible(reply_rect) && uncovered && revealed {
@@ -5720,7 +5751,7 @@ fn bubble(
                 to: message.id.clone(),
             });
         }
-        reply_on_double_click(&strip, message, actions);
+        act_on_double_click(&strip, message, actions);
     }
     let mut response = None;
     // A mirrored interface puts the messages received on the right and the
@@ -6177,12 +6208,16 @@ fn call_menu(
     }
 }
 
-/// Starts a reply when the response was double-clicked, as the menu's "Reply".
-fn reply_on_double_click(response: &egui::Response, message: &Message, actions: &mut Vec<Action>) {
+/// Reacts to the message when the response was double-clicked, or replies to
+/// it: the app does what Settings chose.
+fn act_on_double_click(response: &egui::Response, message: &Message, actions: &mut Vec<Action>) {
     if response.double_clicked()
         && !matches!(message.content, Content::Revoked | Content::Call { .. })
     {
-        actions.push(Action::Reply(message.id.clone()));
+        actions.push(Action::DoubleClickMessage {
+            chat: message.chat.clone(),
+            message: message.id.clone(),
+        });
     }
 }
 
@@ -6709,7 +6744,7 @@ fn bubble_frame(
     let reacting = view.reaction_menu && view.reaction == Some(message.id.as_str());
     // Inner widgets own their clicks, so this fires only on the bubble's padding
     // and footer. Double-click on the body keeps selecting the word.
-    reply_on_double_click(&bubble, message, actions);
+    act_on_double_click(&bubble, message, actions);
     // A click on the message makes it the list's current message, so the
     // arrows go on from it (#892). Read from input, as the right-click is
     // below, since the text inside owns its clicks; but a click that a
@@ -7784,7 +7819,7 @@ fn picture_radius(palette: &Palette, message: &Message) -> f32 {
     if bare_picture(palette, message) {
         f32::from(widgets::MESSAGES_BUBBLE_RADIUS)
     } else {
-        6.0
+        palette.corners.picture_radius()
     }
 }
 
@@ -8397,7 +8432,7 @@ pub(crate) fn reaction_tooltip_lines(
         .collect()
 }
 
-const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+const QUICK_REACTIONS: [&str; 7] = ["👍", "🔥", "❤️", "😂", "😮", "😢", "🙏"];
 
 /// Our existing reaction to a message.
 pub(crate) fn own_reaction(message: &Message) -> Option<&str> {
@@ -8496,6 +8531,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Message info"),
         gettext(locale, "Reload earlier messages"),
         gettext(locale, "Copy message ID"),
+        crate::lite::say(locale, "Virar figurinha", "Turn into a sticker").into(),
     ]
     .into_iter()
     .map(|label| label.into_owned())
@@ -8576,6 +8612,16 @@ pub(crate) fn list_menu(
         pin_notices: &[],
     };
     context_menu(ui, &view, message, MenuOrigin::List, actions);
+}
+
+/// What a double-click sends: the most used reaction, or nothing when it is
+/// already ours, which takes it back.
+pub(crate) fn favorite_reaction(message: &Message, preferred: &[(String, u32)]) -> String {
+    let favorite = quick_reactions(message, preferred)
+        .first()
+        .copied()
+        .unwrap_or(QUICK_REACTIONS[0]);
+    reaction_choice(own_reaction(message), favorite)
 }
 
 /// Quick reactions plus our current reaction when needed.
@@ -8697,20 +8743,17 @@ fn selection_delete_items(
     }
 }
 
-/// Offers actions supported by the selected message, including private replies for eligible group senders.
-fn context_menu(
+/// The quick reactions in a row, then a plus that opens the full picker:
+/// `beside_menu` keeps the message's menu open next to it.
+fn quick_reaction_row(
     ui: &mut egui::Ui,
     view: &View<'_>,
     message: &Message,
-    origin: MenuOrigin,
+    beside_menu: bool,
     actions: &mut Vec<Action>,
 ) {
     let palette = view.palette;
     let chat = &view.chat.id;
-    if let Content::Call { group, .. } = message.content {
-        call_menu(ui, view, &message.id, group, actions);
-        return;
-    }
     let mine = own_reaction(message);
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), 34.0),
@@ -8787,12 +8830,29 @@ fn context_menu(
                 actions.push(Action::OpenReactionPicker {
                     chat: chat.clone(),
                     message: message.id.clone(),
-                    beside_menu: true,
+                    beside_menu,
                     from_list: false,
                 });
             }
         },
     );
+}
+
+/// Offers actions supported by the selected message, including private replies for eligible group senders.
+fn context_menu(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    origin: MenuOrigin,
+    actions: &mut Vec<Action>,
+) {
+    let palette = view.palette;
+    let chat = &view.chat.id;
+    if let Content::Call { group, .. } = message.content {
+        call_menu(ui, view, &message.id, group, actions);
+        return;
+    }
+    quick_reaction_row(ui, view, message, true, actions);
     widgets::menu_separator(ui, &palette);
     // The first item below the reactions, which a menu opened from the
     // keyboard focuses: Reply, or whichever comes first. A deleted message
@@ -9106,6 +9166,17 @@ fn context_menu(
                     )
                 {
                     actions.push(Action::CopyImage(path.clone()));
+                }
+                if matches!(message.content, Content::Image { .. })
+                    && origin == MenuOrigin::Chat
+                    && widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Sticker),
+                        crate::lite::say(view.locale, "Virar figurinha", "Turn into a sticker"),
+                    )
+                {
+                    actions.push(Action::StickerFromFile(path.clone()));
                 }
                 if matches!(message.content, Content::Video { .. })
                     && widgets::menu_item(
@@ -11437,7 +11508,7 @@ fn rich_body(
         .interact_pointer_pos()
         .is_some_and(|pointer| !rect.contains(pointer));
     if padding {
-        reply_on_double_click(&response, message, actions);
+        act_on_double_click(&response, message, actions);
         if response.clicked() && !response.double_clicked() {
             let modifiers = ui.input(|input| input.modifiers);
             if view.selecting {
@@ -12145,7 +12216,7 @@ fn card_foot(
     let radius = if palette.bubbles == theme::BubbleStyle::Messages {
         widgets::MESSAGES_BUBBLE_RADIUS
     } else {
-        widgets::BUBBLE_RADIUS
+        palette.corners.radius()
     };
     let line = Stroke::new(1.0, palette.secondary.gamma_multiply(0.25));
     let count = buttons.len();
@@ -17332,7 +17403,7 @@ mod reaction_tests {
         assert!(bare_picture(&Palette::messages_light(), &photo(None)));
         // WhatsApp's bubbles keep their frame around every picture.
         assert!(!bare_picture(&Palette::dark(), &photo(None)));
-        assert_eq!(picture_radius(&Palette::dark(), &photo(None)), 6.0);
+        assert_eq!(picture_radius(&Palette::dark(), &photo(None)), 12.0);
         // A caption, a quote or the forwarded label keep the bubble.
         assert!(!bare_picture(&messages, &photo(Some("Look"))));
         let mut forwarded = photo(None);
@@ -17369,8 +17440,18 @@ mod reaction_tests {
         let preferred = vec![("🦀".into(), 5), ("👍".into(), 2), ("invalid".into(), 1)];
         let quick = quick_reactions(&message, &preferred);
         assert_eq!(&quick[..2], &["🦀", "👍"]);
-        assert_eq!(quick.len(), 6);
+        assert_eq!(quick.len(), QUICK_REACTIONS.len());
         assert_eq!(quick.iter().filter(|&&emoji| emoji == "👍").count(), 1);
+    }
+
+    #[test]
+    fn a_double_click_sends_the_favorite_or_takes_it_back() {
+        let none = with_reactions(Vec::new());
+        assert_eq!(favorite_reaction(&none, &[]), "👍");
+        let preferred = vec![("🔥".into(), 5), ("👍".into(), 2)];
+        assert_eq!(favorite_reaction(&none, &preferred), "🔥");
+        let mine = with_reactions(vec![reaction(true, "🔥")]);
+        assert_eq!(favorite_reaction(&mine, &preferred), "");
     }
 
     #[test]
@@ -17555,6 +17636,10 @@ mod reaction_tests {
             TEMPLATE.lines().any(|line| line == msgid)
                 || SOURCE.contains(&needle)
                 || SOURCE.contains(&view_needle)
+                // Our own words carry both languages where they are used.
+                || SOURCE.lines().any(|line| {
+                    line.contains("lite::say(") && line.contains(&format!(", \"{text}\")"))
+                })
         };
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("photo.jpg");
@@ -17582,7 +17667,11 @@ mod reaction_tests {
             .map(String::as_str)
             .filter(|label| !labels.iter().any(|drawn| drawn == label))
             .collect();
-        assert_eq!(undrawn, ["Reply privately", "Copy link"]);
+        // Ours is offered in the chat alone, not in the lists.
+        assert_eq!(
+            undrawn,
+            ["Reply privately", "Copy link", "Turn into a sticker"]
+        );
         // Hover texts are not in the accessibility tree (React with any
         // emoji is, as its button's name).
         labels.extend(["React with any emoji".into(), "Remove your reaction".into()]);

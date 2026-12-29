@@ -109,7 +109,11 @@ fn every_source_that_translates_is_listed() {
                 .to_string_lossy()
                 .replace('\\', "/");
             // The demo ships in no catalog.
-            if relative.starts_with("src/demo") || listed.contains(&relative) {
+            // `src/i18n.rs` only wraps the translator, with no words of its own.
+            if relative.starts_with("src/demo")
+                || relative == "src/i18n.rs"
+                || listed.contains(&relative)
+            {
                 return None;
             }
             let source = fs::read_to_string(path)

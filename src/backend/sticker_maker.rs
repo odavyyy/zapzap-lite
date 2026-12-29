@@ -45,8 +45,8 @@ pub fn make(
     }
     let webp = encode(&sticker)?;
     let info = crate::sticker_meta::StickerInfo {
-        pack_id: "zapfast".to_owned(),
-        pack_name: "ZapFast".to_owned(),
+        pack_id: crate::lite::SLUG.to_owned(),
+        pack_name: crate::lite::NAME.to_owned(),
         emojis: emojis.to_vec(),
         ..Default::default()
     };
@@ -93,6 +93,29 @@ fn encode_at(sticker: &image::RgbaImage, quality: f32) -> Result<Vec<u8>, String
         return Err("Could not encode the sticker".to_owned());
     }
     Ok(bytes)
+}
+
+/// The file the sticker maker reads: the picture's own, or one written for a
+/// pasted picture.
+pub fn source_file(
+    source: crate::model::StickerSource,
+    dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    match source {
+        crate::model::StickerSource::File(path) => Ok(path),
+        crate::model::StickerSource::Pixels {
+            width,
+            height,
+            rgba,
+        } => {
+            let picture = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+                .ok_or("Clipboard image data is invalid")?;
+            std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+            let path = dir.join("pasted.png");
+            picture.save(&path).map_err(|error| error.to_string())?;
+            Ok(path)
+        }
+    }
 }
 
 #[cfg(test)]

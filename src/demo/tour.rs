@@ -1947,7 +1947,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(16));
             }
             let mut input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 1000.0))),
                 time: Some(at as f64),
                 ..Default::default()
             };
@@ -2304,7 +2304,7 @@ mod tests {
         for frame in 0..=42 * 60 {
             let at = frame as f32 / 60.0;
             let mut input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 1000.0))),
                 time: Some(at as f64),
                 ..Default::default()
             };

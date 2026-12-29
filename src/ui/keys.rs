@@ -482,6 +482,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::Open(Page::Settings));
         } else if app.page == Page::Settings && !app.settings_search.is_empty() {
             actions.push(Action::SearchSettings(String::new()));
+        } else if app.page == Page::Settings
+            && matches!(app.settings_place, crate::lite::SettingsPlace::Part(_))
+        {
+            actions.push(Action::ShowSettings(crate::lite::SettingsPlace::Menu));
         } else if app.page == Page::Calls && app.new_call {
             actions.push(Action::ShowNewCall(false));
         } else if app.page == Page::Updates && app.status_composing {
@@ -2052,6 +2056,41 @@ mod tests {
             app.actions.as_slice(),
             [Action::Open(Page::Chats)]
         ));
+    }
+
+    /// A page of the settings goes back to their list, then the list closes;
+    /// the wallpaper page returns to the page that opened it.
+    #[test]
+    fn a_settings_page_goes_back_to_the_list_before_leaving() {
+        use crate::lite::{SettingsPart, SettingsPlace};
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        let ctx = egui::Context::default();
+        let personal = SettingsPlace::Part(SettingsPart::Personal);
+        app.settings_place = personal;
+        let step = |app: &mut App, action| {
+            app.actions.push(action);
+            app.background_frame(&ctx);
+        };
+        step(&mut app, Action::Open(Page::Settings));
+        assert_eq!(app.settings_place, SettingsPlace::Menu, "it opens afresh");
+        step(&mut app, Action::ShowSettings(personal));
+        step(&mut app, Action::Open(Page::Wallpaper));
+        step(&mut app, Action::Open(Page::Settings));
+        assert_eq!(app.settings_place, personal);
+        escape(&mut app, &ctx);
+        app.background_frame(&ctx);
+        assert_eq!(
+            (&app.page, app.settings_place),
+            (&Page::Settings, SettingsPlace::Menu)
+        );
+        escape(&mut app, &ctx);
+        app.background_frame(&ctx);
+        assert_eq!(app.page, Page::Chats);
     }
 
     #[test]

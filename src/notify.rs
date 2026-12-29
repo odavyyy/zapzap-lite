@@ -183,6 +183,8 @@ pub struct Notifications {
     /// What unit tests would have shown, recorded instead of shown on the
     /// desktop. Always empty outside tests.
     pub shown: Vec<Shown>,
+    /// Whether Zito stands in for a picture the sender does not have.
+    pub zito: bool,
 }
 
 /// A notification a unit test asked for.
@@ -388,9 +390,11 @@ impl Notifications {
         }
         let undo = Arc::new(Mutex::new(Some(failed)));
         let undo_spawn = Arc::clone(&undo);
+        let zito = self.zito;
         let spawned = std::thread::Builder::new()
             .name("notification".into())
             .spawn(move || {
+                let picture = picture.or_else(|| zito.then(crate::lite::zito_picture).flatten());
                 let failed = move || {
                     if let Some(undo) = undo_spawn.lock().unwrap_or_else(|p| p.into_inner()).take()
                     {
@@ -422,9 +426,9 @@ impl Notifications {
     }
 }
 
-/// Pidgin's message and alert sounds (GPL-2.0, see `assets/sounds/README.md`).
-const RECEIVE: &[u8] = include_bytes!("../assets/sounds/receive.wav");
-const ALERT: &[u8] = include_bytes!("../assets/sounds/alert.wav");
+/// ZapZap Lite's own sounds, made by `scripts/lite/recursos.py`.
+const RECEIVE: &[u8] = include_bytes!("../assets/lite/mensagem.wav");
+const ALERT: &[u8] = include_bytes!("../assets/lite/mencao.wav");
 
 /// Whether the notification itself plays the sound, instead of ZapFast. On
 /// macOS a sound the notification plays is silenced along with the banner by
@@ -506,7 +510,7 @@ impl<T: std::io::Read + std::io::Seek + Send + Sync> ReadSeek for T {}
 /// ("Type a message").
 pub fn locked_lines(locale: crate::i18n::Locale) -> (String, String) {
     (
-        "ZapFast".to_owned(),
+        crate::lite::NAME.to_owned(),
         // Translators: the body of a notification that hides who wrote and
         // what: a message has arrived.
         crate::i18n::pgettext(locale, "notification", "New message").into_owned(),
@@ -554,7 +558,7 @@ fn notification_app_id() -> &'static str {
     if cfg!(target_os = "macos") {
         MACOS_BUNDLE_ID
     } else {
-        "me.paolino.zapfast"
+        crate::lite::APP_ID
     }
 }
 
@@ -581,14 +585,14 @@ fn deliver(
     };
     let client = match CLIENT.get_or_init(|| {
         Client::new(
-            App::new(notification_app_id(), "ZapFast")
-                .desktop_entry("zapfast")
-                .icon("zapfast")
-                // ZapFast's green, the theme's accent, behind the logo on
+            App::new(notification_app_id(), crate::lite::NAME)
+                .desktop_entry(crate::lite::SLUG)
+                .icon(crate::lite::SLUG)
+                // The brand's orange behind the logo on
                 // Windows toasts, so Windows 11's dark theme leaves it as drawn.
                 .logo(
                     include_bytes!("../packaging/macos/icon-1024.png"),
-                    [0x00, 0xa8, 0x84],
+                    crate::lite::BRAND,
                 ),
         )
     }) {

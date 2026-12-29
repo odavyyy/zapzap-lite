@@ -1160,9 +1160,9 @@ fn registered_number(typed: &str, jid: &Jid, pn_jid: Option<&Jid>) -> String {
 fn device_name() -> String {
     let host = crate::util::hostname();
     if host.is_empty() {
-        "ZapFast".to_owned()
+        crate::lite::NAME.to_owned()
     } else {
-        format!("ZapFast ({host})")
+        format!("{} ({host})", crate::lite::NAME)
     }
 }
 
@@ -5605,6 +5605,10 @@ impl Worker {
                     .set_muted_at(&chat, until, update.timestamp.as_millis());
                 self.emit_chat(&chat);
             }
+            E::UserStatusMuteUpdate(update) => {
+                let sender = self.canonical(&update.jid);
+                self.emit(Event::StatusMuted(sender, update.muted));
+            }
             E::RemoveRecentStickerUpdate(update) => self.recent_sticker_removed(update),
             E::FavoriteStickerUpdate(update) => self.favorite_sticker_update(update),
             E::FavoritesUpdate(update) => self.favorite_chats_update(update),
@@ -9900,6 +9904,21 @@ impl Worker {
                     let _ = commands.send(Command::StickerPicturePicked { result });
                 });
             }
+            Command::StickerFromPicture(source) => {
+                let commands = self.commands.clone();
+                let dir = self.dirs.sticker_cache_dir().join("made");
+                tokio::task::spawn_blocking(move || {
+                    let result = super::sticker_maker::source_file(source, &dir)
+                        .and_then(|path| {
+                            let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+                            Ok((path, super::sticker_maker::inspect(&bytes)?))
+                        })
+                        .map(|(path, (width, height, transparent))| {
+                            (path, width, height, transparent)
+                        });
+                    let _ = commands.send(Command::StickerPicturePicked { result });
+                });
+            }
             Command::StickerPicturePicked { result } => match result {
                 Ok((path, width, height, transparent)) => self.emit(Event::StickerPicture {
                     path,
@@ -10803,6 +10822,15 @@ impl Worker {
                 at,
                 success,
             } => self.favorites_sent(through, at, success),
+            Command::SetStatusMuted(sender, muted) => {
+                self.tell_phone(&sender, move |client, jid| async move {
+                    client
+                        .chat_actions()
+                        .set_user_status_mute(&jid, muted)
+                        .await
+                        .map_err(|error| error.to_string())
+                });
+            }
             Command::SetMuted(chat, until) => {
                 let _ = self.archive.set_muted(&chat, until);
                 self.emit_chat(&chat);

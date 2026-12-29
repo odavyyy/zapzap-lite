@@ -18,6 +18,7 @@ pub mod info;
 pub mod keys;
 pub mod labels;
 pub mod list_nav;
+pub mod lite;
 pub mod locations;
 pub mod lock;
 pub mod login;
@@ -47,6 +48,7 @@ use crate::model::{Action, Page, SidebarDisplayMode, ToastKind};
 use crate::theme::{self, Icon};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    widgets::set_zito_shows(ui.ctx(), app.settings.lite.zito);
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
     mirror::set_rtl(ctx, app.locale.rtl());

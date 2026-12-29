@@ -1,15 +1,13 @@
 //! The chat wallpaper: a colour, the default doodles over it, or an image of
 //! the reader's own in place of both.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
 use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2, pos2};
 
-/// The default doodle tile, drawn from Lucide icons (ISC, see
-/// `assets/icons/LICENSE.txt`). It is embedded so the wallpaper works offline
-/// and does not depend on a third-party request at runtime.
-const DEFAULT_SVG: &[u8] = include_bytes!("../assets/wallpaper.svg");
+use crate::lite::Background;
 
 /// The longest side a wallpaper image keeps, which bounds its texture to about
 /// 26 MB even for a square picture while staying sharp on a 1440p display.
@@ -19,7 +17,7 @@ pub const MAX_SIDE: u32 = 2560;
 const EXTENSIONS: [&str; 4] = ["jpg", "png", "webp", "gif"];
 
 #[derive(Clone, Default)]
-struct Cache(Arc<Mutex<Option<TextureHandle>>>);
+struct Cache(Arc<Mutex<HashMap<Background, TextureHandle>>>);
 
 /// The uploaded custom image and which image it was made from.
 #[derive(Clone)]
@@ -33,8 +31,8 @@ struct ImageTexture {
 pub struct Look {
     /// The background colour, with the Theme choice already resolved.
     pub color: Color32,
-    /// Whether the doodles are drawn over the colour.
-    pub doodles: bool,
+    /// The drawing repeated over the colour.
+    pub pattern: Background,
     /// A decoded image of the reader's, which wins over colour and doodles.
     pub image: Option<Ready>,
 }
@@ -64,15 +62,11 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
         None => forget_image(ui.ctx()),
     }
 
-    if !look.doodles {
-        return;
-    }
-
-    let Some(texture) = texture(ui.ctx()) else {
+    let Some(texture) = texture(ui.ctx(), look.pattern) else {
         return;
     };
 
-    let tile = texture.resolution_vec2();
+    let tile = texture.resolution_vec2() / TILE_SCALE;
     if tile.x <= 0.0 || tile.y <= 0.0 {
         return;
     }
@@ -211,11 +205,15 @@ pub fn forget_image(ctx: &egui::Context) {
 #[cfg(test)]
 pub(crate) fn texture_ids(ctx: &egui::Context) -> (Option<egui::TextureId>, egui::TextureId) {
     let image = ctx.data(|data| data.get_temp::<ImageTexture>(image_texture_id()));
-    let doodles = texture(ctx).expect("the doodle tile renders");
+    let doodles = texture(ctx, Background::Desenhos).expect("the doodle tile renders");
     (image.map(|image| image.texture.id()), doodles.id())
 }
 
-fn texture(ctx: &egui::Context) -> Option<TextureHandle> {
+/// Tiles are drawn at twice their size, so they stay sharp on dense screens.
+const TILE_SCALE: f32 = 2.0;
+
+fn texture(ctx: &egui::Context, pattern: Background) -> Option<TextureHandle> {
+    let tile = pattern.tile()?;
     let cache = ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<Cache>(egui::Id::unique("chat-wallpaper"))
             .clone()
@@ -224,43 +222,15 @@ fn texture(ctx: &egui::Context) -> Option<TextureHandle> {
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(texture) = cached.as_ref() {
+    if let Some(texture) = cached.get(&pattern) {
         return Some(texture.clone());
     }
 
-    let image = rasterize()?;
+    // A white mask, tinted when it is painted, so the line follows the theme.
+    let image = crate::lite::rasterize(tile, TILE_SCALE)?;
     let texture = ctx.load_texture("chat-wallpaper", image, TextureOptions::LINEAR);
-    *cached = Some(texture.clone());
+    cached.insert(pattern, texture.clone());
     Some(texture)
-}
-
-fn rasterize() -> Option<ColorImage> {
-    // The source uses currentColor. Render a white mask once, then use the
-    // painter tint to adapt the line colour and opacity to the active theme.
-    let source = String::from_utf8_lossy(DEFAULT_SVG).replace("currentColor", "#ffffff");
-    let tree =
-        resvg::usvg::Tree::from_data(source.as_bytes(), &resvg::usvg::Options::default()).ok()?;
-    let size = tree.size();
-    let width = size.width().round() as u32;
-    let height = size.height().round() as u32;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
-    resvg::render(
-        &tree,
-        resvg::tiny_skia::Transform::identity(),
-        &mut pixmap.as_mut(),
-    );
-    let rgba = pixmap
-        .pixels()
-        .iter()
-        .flat_map(|pixel| {
-            let color = pixel.demultiply();
-            [color.red(), color.green(), color.blue(), color.alpha()]
-        })
-        .collect::<Vec<u8>>();
-    Some(ColorImage::from_rgba_unmultiplied(
-        [width as usize, height as usize],
-        &rgba,
-    ))
 }
 
 /// The wallpaper image named in the settings, decoded off the interface
@@ -486,7 +456,8 @@ mod tests {
 
     #[test]
     fn default_tile_keeps_its_intrinsic_dimensions() {
-        let image = rasterize().expect("default wallpaper SVG renders");
+        let image = crate::lite::rasterize(Background::Desenhos.tile().unwrap(), 1.0)
+            .expect("default wallpaper SVG renders");
         assert_eq!(image.resolution(), [374, 666]);
         assert!(image.pixels().iter().any(|pixel| pixel.a() != 0));
     }

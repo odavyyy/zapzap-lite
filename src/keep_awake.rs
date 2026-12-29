@@ -139,7 +139,7 @@ mod linux {
                     Self::PATH,
                     Some(Self::NAME),
                     "Inhibit",
-                    &("ZapFast", REASON),
+                    &(crate::lite::NAME, REASON),
                 )?
                 .body()
                 .deserialize()?;
@@ -190,7 +190,7 @@ mod linux {
                 "/org/freedesktop/login1",
                 Some("org.freedesktop.login1.Manager"),
                 "Inhibit",
-                &("idle", "ZapFast", REASON, "block"),
+                &("idle", crate::lite::NAME, REASON, "block"),
             )?
             .body()
             .deserialize()

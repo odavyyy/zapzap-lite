@@ -301,6 +301,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let can_edit = editable(&item.item);
     let name = file_name(&item.item);
     let mut edit = false;
+    let mut sticker = false;
     let mut close = false;
     ui.painter()
         .rect_filled(ui.available_rect_before_wrap(), 0.0, palette.surface);
@@ -328,6 +329,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &crate::i18n::gettext(app.locale, "Edit picture"),
                 )
                 .tab_stop(Stop::ReviewEdit)
+                .clicked();
+                sticker = theme::icon_button(
+                    ui,
+                    Icon::Sticker,
+                    20.0,
+                    palette.secondary,
+                    palette.text,
+                    crate::lite::say(app.locale, "Virar figurinha", "Turn into a sticker"),
+                )
                 .clicked();
             }
         });
@@ -376,6 +386,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if edit {
         app.actions.push(Action::EditPicture(target));
+    }
+    if sticker {
+        app.actions.push(Action::StickerFromAttachment(target));
     }
     if close {
         app.actions.push(Action::ClearPending);
